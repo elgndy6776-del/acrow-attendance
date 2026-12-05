@@ -4,6 +4,7 @@ import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signInAnonymou
 import { getDatabase, ref, get, set, update, push, onValue, query, orderByChild, limitToLast, serverTimestamp }
   from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
 import { firebaseConfig, SUPER_ADMIN_UID } from "./firebase-config.js";
+import { createAdmin } from "./admin-workers.js";
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
@@ -66,14 +67,17 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catc
 /* ---------- سجل العمليات ---------- */
 const ACTIONS = {
   approve_registration: "اعتماد طلب تسجيل", reject_registration: "رفض طلب تسجيل",
-  update_settings: "تعديل الإعدادات", init_settings: "إنشاء الإعدادات الأولية", init_admin: "تهيئة حساب المدير"
+  update_settings: "تعديل الإعدادات", init_settings: "إنشاء الإعدادات الأولية", init_admin: "تهيئة حساب المدير",
+  add_employee: "إضافة عامل", update_employee: "تعديل عامل", delete_employee: "حذف عامل", import_employees: "استيراد عمال من Excel",
+  add_profession: "إضافة مهنة", rename_profession: "تعديل اسم مهنة", toggle_profession: "تغيير حالة مهنة", delete_profession: "حذف مهنة"
 };
 function auditEntry(action, target, extra = {}) {
   return { uid: auth.currentUser.uid, userName: S.name || "", role: S.role || "", action, target: target || "", at: serverTimestamp(), ...extra };
 }
 
 /* ---------- الحالة ---------- */
-const S = { role: null, name: "", view: "dashboard", requests: {}, employees: {}, unsub: [] };
+const S = { role: null, name: "", view: "dashboard", requests: {}, employees: {}, professions: {}, unsub: [] };
+const W = createAdmin({ db, S, esc, toast, auditEntry, authErr });
 let registering = false;
 
 onAuthStateChanged(auth, user => { if (!registering) resolve(user); });
@@ -179,7 +183,7 @@ async function renderWorker(u) {
 }
 
 /* ---------- لوحة المدير ---------- */
-const NAV = [["dashboard", "لوحة التحكم"], ["requests", "طلبات التسجيل"], ["settings", "الإعدادات"], ["audit", "سجل العمليات"]];
+const NAV = [["dashboard", "لوحة التحكم"], ["workers", "العمال"], ["professions", "المهن"], ["requests", "طلبات التسجيل"], ["settings", "الإعدادات"], ["audit", "سجل العمليات"]];
 async function startAdmin() {
   document.body.classList.add("admin");
   await ensureSettings();
@@ -195,6 +199,7 @@ async function startAdmin() {
   $("#nav").onclick = e => { const b = e.target.closest("[data-v]"); if (b) { S.view = b.dataset.v; tog(false); paint(); } };
   S.unsub.push(onValue(ref(db, "registrationRequests"), s => { S.requests = s.val() || {}; paint(true); }, er => toast(authErr(er), true)));
   S.unsub.push(onValue(ref(db, "employees"), s => { S.employees = s.val() || {}; paint(true); }, er => toast(authErr(er), true)));
+  S.unsub.push(onValue(ref(db, "professions"), s => { S.professions = s.val() || {}; paint(true); }, er => toast(authErr(er), true)));
   paint();
 }
 const pending = () => Object.entries(S.requests).filter(([, r]) => r.status === "pending");
@@ -206,14 +211,17 @@ function paint(live) {
   $("#ttl").textContent = NAV.find(x => x[0] === S.view)[1];
   if (live && (S.view === "settings")) return; // لا نقاطع التعديل أثناء الكتابة
   if (live && S.view === "audit") return;
-  ({ dashboard: vDash, requests: vReq, settings: vSettings, audit: vAudit })[S.view]();
+  if (!live) $("#view").onclick = null;
+  ({ dashboard: vDash, requests: vReq, settings: vSettings, audit: vAudit, workers: () => W.vWorkers(live), professions: () => W.vProfs(live) })[S.view]();
 }
 function vDash() {
   const emps = Object.values(S.employees);
   $("#view").innerHTML = `<div class="cards">
   <div class="card red"><small>طلبات تسجيل قيد المراجعة</small><div class="n">${pending().length}</div></div>
   <div class="card"><small>العمال في قاعدة البيانات</small><div class="n">${emps.length}</div></div>
-  <div class="card green"><small>حسابات عمال معتمدة</small><div class="n">${emps.filter(e => e.uid).length}</div></div></div>
+  <div class="card green"><small>حسابات عمال معتمدة</small><div class="n">${emps.filter(e => e.uid).length}</div></div>
+  <div class="card"><small>اليومية / المعين</small><div class="n">${emps.filter(e => e.type === "daily" && e.active !== false).length} / ${emps.filter(e => e.type === "permanent" && e.active !== false).length}</div></div>
+  <div class="card"><small>المهن</small><div class="n">${Object.keys(S.professions).length}</div></div></div>
   <div class="panel"><b>حالة النظام</b><p class="sub" style="text-align:start">الأرقام تتحدث مباشرة من قاعدة البيانات. شاشات إدارة العمال والحضور تُضاف في المراحل التالية.</p></div>`;
 }
 function vReq() {

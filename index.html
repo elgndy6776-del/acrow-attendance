@@ -13,7 +13,15 @@
 <body>
 <div id="conn" class="conn off">جاري الاتصال...</div>
 <div id="app"><div class="center"><div class="spinner"></div></div></div>
+<div id="diag" style="display:none;padding:16px;font-size:14px;direction:rtl;background:#fff6dc;color:#5a4300;margin:16px;border-radius:10px"></div>
+<noscript><p style="padding:16px">يجب تفعيل JavaScript لتشغيل التطبيق.</p></noscript>
 <div id="toast" class="toast"></div>
-<script type="module" src="app.js"></script>
+<script>
+(function(){var d=document.getElementById("diag");function show(m){d.style.display="block";d.innerHTML+=("<div>"+m+"</div>")}
+window.addEventListener("error",function(e){show("خطأ: "+(e.message||"تحميل ملف فشل")+(e.filename?" ("+e.filename.split("/").pop()+")":""))},true);
+window.addEventListener("unhandledrejection",function(e){show("خطأ: "+(e.reason&&e.reason.message||e.reason))});
+setTimeout(function(){if(!document.getElementById("f")&&!document.querySelector(".top")&&!document.querySelector(".box")){show("التطبيق لم يبدأ بعد 8 ثوانٍ. تأكد من الإنترنت، أو أرسل هذه الرسالة للمطور. (v2)")}},8000)})();
+</script>
+<script type="module" src="app.js" onerror="document.getElementById('diag').style.display='block';document.getElementById('diag').innerHTML+='<div>تعذر تحميل app.js</div>'"></script>
 </body>
 </html>
