@@ -1,6 +1,6 @@
 // Service worker: يخزن ملفات الواجهة فقط، ولا يخزن أي بيانات حضور.
-const CACHE = "acrow-shell-v3";
-const SHELL = ["./", "./index.html", "./style.css", "./app.js", "./firebase-config.js", "./admin-workers.js", "./import-logic.js",
+const CACHE = "acrow-shell-v5";
+const SHELL = ["./", "./index.html", "./style.css", "./app.js", "./firebase-config.js", "./admin-workers.js", "./admin-teams.js", "./admin-att.js", "./admin-reports.js", "./role-ui.js", "./core.js", "./import-logic.js",
   "./manifest.webmanifest", "./icon-192.png", "./icon-512.png", "./logo.png"];
 
 self.addEventListener("install", e => {

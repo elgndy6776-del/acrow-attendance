@@ -1,10 +1,12 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
-import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signInAnonymously, signOut }
+import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signInAnonymously, signOut, createUserWithEmailAndPassword }
   from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 import { getDatabase, ref, get, set, update, push, onValue, query, orderByChild, limitToLast, serverTimestamp }
   from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
 import { firebaseConfig, SUPER_ADMIN_UID } from "./firebase-config.js";
 import { createAdmin } from "./admin-workers.js";
+import { createRoles } from "./role-ui.js";
+import { cairoDate, fmtDay } from "./core.js";
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
@@ -69,6 +71,8 @@ const ACTIONS = {
   approve_registration: "اعتماد طلب تسجيل", reject_registration: "رفض طلب تسجيل",
   update_settings: "تعديل الإعدادات", init_settings: "إنشاء الإعدادات الأولية", init_admin: "تهيئة حساب المدير",
   add_employee: "إضافة عامل", update_employee: "تعديل عامل", delete_employee: "حذف عامل", import_employees: "استيراد عمال من Excel",
+  set_attendance: "تسجيل حضور", clear_attendance: "حذف سجل حضور", bulk_attendance: "تسجيل جماعي للحضور", set_team_shift: "تحديد وردية فريق", reject_att_request: "رفض طلب حضور", add_leader: "إنشاء حساب قائد", update_leader: "تعديل صلاحيات قائد",
+  add_team: "إضافة فريق", update_team: "تعديل فريق", delete_team: "حذف فريق", seed_teams: "إنشاء فرق القادة", team_members: "تعديل أعضاء فريق",
   add_profession: "إضافة مهنة", rename_profession: "تعديل اسم مهنة", toggle_profession: "تغيير حالة مهنة", delete_profession: "حذف مهنة"
 };
 function auditEntry(action, target, extra = {}) {
@@ -76,8 +80,13 @@ function auditEntry(action, target, extra = {}) {
 }
 
 /* ---------- الحالة ---------- */
-const S = { role: null, name: "", view: "dashboard", requests: {}, employees: {}, professions: {}, unsub: [] };
-const W = createAdmin({ db, S, esc, toast, auditEntry, authErr });
+const S = { role: null, name: "", view: "dashboard", requests: {}, employees: {}, professions: {}, teams: {}, settings: null, attReq: {}, unsub: [] };
+async function createAuthUser(email, pw) {
+  const a2 = initializeApp(firebaseConfig, "sec" + Date.now()), au = getAuth(a2);
+  try { return (await createUserWithEmailAndPassword(au, email, pw)).user.uid; } finally { try { await signOut(au); } catch (_) {} }
+}
+const W = createAdmin({ db, S, esc, toast, auditEntry, authErr, createAuthUser });
+const R = createRoles({ db, auth, S, esc, toast, authErr, shell: inner => shell(inner), signOut });
 let registering = false;
 
 onAuthStateChanged(auth, user => { if (!registering) resolve(user); });
@@ -104,8 +113,9 @@ async function resolve(user) {
       if (!u.active) return renderMessage("حسابك موقوف", "تواصل مع الإدارة لإعادة تفعيله.", true);
       S.role = u.role; S.name = u.name || "";
       if (u.role === "admin") return startAdmin();
-      if (u.role === "employee") return renderWorker(u);
-      return renderMessage("حساب قائد فريق", "شاشات قائد الفريق تُضاف في المرحلة الرابعة من المشروع.", true);
+      if (u.role === "employee") return R.renderWorker(u);
+      if (u.role === "leader") return R.renderLeader(u);
+      return renderMessage("لا توجد صلاحية", "نوع الحساب غير معروف.", true);
     }
     const r = (await get(ref(db, "registrationRequests/" + user.uid))).val();
     if (r) return renderRequestStatus(r);
@@ -174,16 +184,8 @@ function renderMessage(title, text, logout) {
   shell(`<h2 style="text-align:center">${esc(title)}</h2><div class="msg info">${esc(text)}</div>${logout ? `<button class="btn sec" id="lo">تسجيل خروج</button>` : ""}`);
   if (logout) $("#lo").onclick = () => signOut(auth);
 }
-async function renderWorker(u) {
-  let e = {};
-  try { e = (await get(ref(db, "employees/" + u.empId))).val() || {}; } catch (_) {}
-  shell(`<div class="msg ok">حسابك معتمد ✔</div>
-  <div class="panel" style="margin-top:12px"><div>الاسم: <b>${esc(e.name || u.name)}</b></div><div>رقم البصمة: <b>${esc(e.fp || "")}</b></div></div>
-  <div class="msg info">ميزة طلب تسجيل الحضور وعرض سجل حضورك تُفعَّل في المرحلة الرابعة.</div>`);
-}
-
 /* ---------- لوحة المدير ---------- */
-const NAV = [["dashboard", "لوحة التحكم"], ["workers", "العمال"], ["professions", "المهن"], ["requests", "طلبات التسجيل"], ["settings", "الإعدادات"], ["audit", "سجل العمليات"]];
+const NAV = [["dashboard", "لوحة التحكم"], ["att", "تسجيل الحضور"], ["areq", "طلبات الحضور"], ["reports", "التقارير"], ["workers", "العمال"], ["teams", "الفرق"], ["professions", "المهن"], ["requests", "طلبات التسجيل"], ["settings", "الإعدادات"], ["audit", "سجل العمليات"]];
 async function startAdmin() {
   document.body.classList.add("admin");
   await ensureSettings();
@@ -200,29 +202,42 @@ async function startAdmin() {
   S.unsub.push(onValue(ref(db, "registrationRequests"), s => { S.requests = s.val() || {}; paint(true); }, er => toast(authErr(er), true)));
   S.unsub.push(onValue(ref(db, "employees"), s => { S.employees = s.val() || {}; paint(true); }, er => toast(authErr(er), true)));
   S.unsub.push(onValue(ref(db, "professions"), s => { S.professions = s.val() || {}; paint(true); }, er => toast(authErr(er), true)));
+  S.unsub.push(onValue(ref(db, "settings"), s => { S.settings = s.val(); }, er => toast(authErr(er), true)));
+  S.unsub.push(onValue(ref(db, "attendanceRequests"), s => { S.attReq = s.val() || {}; paint(true); }, er => toast(authErr(er), true)));
+  S.unsub.push(onValue(ref(db, "teams"), s => { S.teams = s.val() || {}; paint(true); }, er => toast(authErr(er), true)));
   paint();
 }
 const pending = () => Object.entries(S.requests).filter(([, r]) => r.status === "pending");
 function paint(live) {
   if (!$("#nav")) return;
-  const n = pending().length;
+  const n = pending().length, na = W.pendingCount();
   $("#nav").innerHTML = NAV.map(([k, t]) =>
-    `<button class="nav ${S.view === k ? "act" : ""}" data-v="${k}">${t}${k === "requests" && n ? `<span class="badge">${n}</span>` : ""}</button>`).join("");
+    `<button class="nav ${S.view === k ? "act" : ""}" data-v="${k}">${t}${k === "requests" && n ? `<span class="badge">${n}</span>` : ""}${k === "areq" && na ? `<span class="badge">${na}</span>` : ""}</button>`).join("");
   $("#ttl").textContent = NAV.find(x => x[0] === S.view)[1];
   if (live && (S.view === "settings")) return; // لا نقاطع التعديل أثناء الكتابة
   if (live && S.view === "audit") return;
-  if (!live) $("#view").onclick = null;
-  ({ dashboard: vDash, requests: vReq, settings: vSettings, audit: vAudit, workers: () => W.vWorkers(live), professions: () => W.vProfs(live) })[S.view]();
+  if (live && S.view === "reports") return;
+  if (!live) { $("#view").onclick = null; $("#view").onchange = null; delete $("#view").dataset.v; W.leave(); }
+  ({ dashboard: vDash, requests: vReq, settings: vSettings, audit: vAudit, workers: () => W.vWorkers(live), professions: () => W.vProfs(live), att: () => W.vAtt(live), areq: () => W.vAReq(live), reports: () => W.vReports(live), teams: () => W.vTeams(live) })[S.view]();
 }
-function vDash() {
-  const emps = Object.values(S.employees);
+async function vDash() {
+  const emps = Object.values(S.employees), today = cairoDate();
   $("#view").innerHTML = `<div class="cards">
   <div class="card red"><small>طلبات تسجيل قيد المراجعة</small><div class="n">${pending().length}</div></div>
-  <div class="card"><small>العمال في قاعدة البيانات</small><div class="n">${emps.length}</div></div>
-  <div class="card green"><small>حسابات عمال معتمدة</small><div class="n">${emps.filter(e => e.uid).length}</div></div>
-  <div class="card"><small>اليومية / المعين</small><div class="n">${emps.filter(e => e.type === "daily" && e.active !== false).length} / ${emps.filter(e => e.type === "permanent" && e.active !== false).length}</div></div>
-  <div class="card"><small>المهن</small><div class="n">${Object.keys(S.professions).length}</div></div></div>
-  <div class="panel"><b>حالة النظام</b><p class="sub" style="text-align:start">الأرقام تتحدث مباشرة من قاعدة البيانات. شاشات إدارة العمال والحضور تُضاف في المراحل التالية.</p></div>`;
+  <div class="card red"><small>طلبات حضور قيد المراجعة</small><div class="n">${W.pendingCount()}</div></div>
+  <div class="card"><small>العمال النشطون (يومية / معين)</small><div class="n">${emps.filter(e => e.type === "daily" && e.active !== false).length} / ${emps.filter(e => e.type === "permanent" && e.active !== false).length}</div></div>
+  <div class="card"><small>الفرق</small><div class="n">${Object.keys(S.teams).length}</div></div></div>
+  <div class="panel"><h2>حضور اليوم - ${esc(fmtDay(today))}</h2><div id="dtoday"><div class="spinner" style="margin:16px auto"></div></div></div>`;
+  try {
+    const A = (await get(ref(db, "attendance/" + today))).val() || {}, R2 = Object.values(A), sh = (S.settings && S.settings.shifts) || {};
+    const c = (f) => R2.filter(f).length, nm = id => (sh[id] && sh[id].name) || id;
+    const el = $("#dtoday"); if (!el) return;
+    el.innerHTML = R2.length ? `<div class="cards"><div class="card green"><small>حاضر</small><div class="n">${c(r => r.st === "present")}</div></div><div class="card"><small>نصف يوم</small><div class="n">${c(r => r.st === "half")}</div></div>
+      <div class="card red"><small>غائب</small><div class="n">${c(r => r.st === "absent")}</div></div><div class="card"><small>إجازة</small><div class="n">${c(r => r.st === "leave")}</div></div>
+      <div class="card"><small>${esc(nm("s1"))} (حضور)</small><div class="n">${c(r => r.sh === "s1" && (r.st === "present" || r.st === "half"))}</div></div>
+      <div class="card"><small>${esc(nm("s2"))} (حضور)</small><div class="n">${c(r => r.sh === "s2" && (r.st === "present" || r.st === "half"))}</div></div>
+      <div class="card"><small>ساعات السهر اليوم</small><div class="n">${R2.reduce((a, r) => a + (Number(r.ot) || 0), 0)}</div></div></div>` : `<div class="msg info">لم يُسجَّل حضور اليوم بعد. افتح «تسجيل الحضور».</div>`;
+  } catch (e) { const el = $("#dtoday"); if (el) el.innerHTML = `<div class="msg err">${esc(authErr(e))}</div>`; }
 }
 function vReq() {
   const list = pending();

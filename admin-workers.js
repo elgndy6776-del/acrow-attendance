@@ -1,5 +1,8 @@
 import { ref, get, update, push, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
 import { nk, cleanName, normDigits, parseWorkers } from "./import-logic.js";
+import { createTeams } from "./admin-teams.js";
+import { createAtt } from "./admin-att.js";
+import { createReports } from "./admin-reports.js";
 
 const TYPE = { daily: "يومية", permanent: "معين" };
 const SHIFT_FALLBACK = { s1: "الوردية الأولى", s2: "الوردية الثانية" };
@@ -67,13 +70,15 @@ export function createAdmin(ctx) {
   }
 
   /* ---------- العمال ---------- */
-  const F = { q: "", type: "", prof: "", active: "1", acct: "" };
+  const F = { q: "", type: "", prof: "", active: "1", acct: "", team: "" };
+  const teamName = id => (id && S.teams[id]) ? S.teams[id].name : "";
   function filtered() {
     const q = nk(F.q), qd = normDigits(F.q);
     return Object.entries(S.employees).map(([id, e]) => ({ id, ...e })).filter(e =>
       (!q || nk(e.name).includes(q) || String(e.fp).includes(qd)) &&
       (!F.type || e.type === F.type) &&
       (!F.prof || (F.prof === "none" ? !e.professionId : e.professionId === F.prof)) &&
+      (!F.team || (F.team === "none" ? !e.teamId : e.teamId === F.team)) &&
       (!F.active || (F.active === "1" ? e.active !== false : e.active === false)) &&
       (!F.acct || (F.acct === "approved" ? e.accountStatus === "approved" : e.accountStatus !== "approved"))
     ).sort((a, b) => String(a.name).localeCompare(String(b.name), "ar"));
@@ -83,7 +88,7 @@ export function createAdmin(ctx) {
     const sh = await getShifts(), L = filtered(), total = Object.keys(S.employees).length;
     $("#wc").textContent = `عرض ${L.length} من ${total}`;
     list.innerHTML = L.map(e => `<div class="req clk" data-e="${esc(e.id)}"><b>${esc(e.name)}</b>
-      ${e.type ? `<span class="tag">${TYPE[e.type]}</span>` : `<span class="tag off">نوع غير محدد</span>`}${e.active === false ? ` <span class="tag off">غير نشط</span>` : ""}${e.accountStatus === "approved" ? ` <span class="tag ok">له حساب</span>` : ""}
+      ${e.type ? `<span class="tag">${TYPE[e.type]}</span>` : `<span class="tag off">نوع غير محدد</span>`}${e.active === false ? ` <span class="tag off">غير نشط</span>` : ""}${e.accountStatus === "approved" ? ` <span class="tag ok">له حساب</span>` : ""}${e.teamId && teamName(e.teamId) ? ` <span class="tag">${esc(teamName(e.teamId))}</span>` : ""}
       <div class="k">بصمة ${esc(e.fp)} · ${esc(profName(e.professionId) || "مهنة غير محددة")}${e.defaultShift ? " · " + esc(shiftName(e.defaultShift, sh)) : ""}</div></div>`).join("")
       || `<div class="msg info">${total ? "لا نتائج مطابقة للفلاتر" : "لا يوجد عمال بعد. أضف عاملًا أو استورد قائمة من Excel."}</div>`;
   }
@@ -98,9 +103,11 @@ export function createAdmin(ctx) {
       <div class="row" style="margin-top:10px">
       <select id="ft"><option value="">كل الأنواع</option><option value="daily">يومية</option><option value="permanent">معين</option></select>
       <select id="fpf"><option value="">كل المهن</option><option value="none">بدون مهنة</option>${profs.map(([i, p]) => `<option value="${esc(i)}">${esc(p.name)}</option>`).join("")}</select>
+      <select id="ftm"><option value="">كل الفرق</option><option value="none">بدون فريق</option>${Object.entries(S.teams).sort((a, b) => a[1].name.localeCompare(b[1].name, "ar")).map(([i, t]) => `<option value="${esc(i)}">${esc(t.name)}</option>`).join("")}</select>
       <select id="fa"><option value="1">النشطون</option><option value="0">غير النشطين</option><option value="">الكل</option></select>
       <select id="fc"><option value="">كل الحسابات</option><option value="approved">له حساب</option><option value="none">بدون حساب</option></select></div></div>
       <div id="wc" class="k" style="margin:0 4px 8px"></div><div id="wl"></div>`;
+    $("#ftm").value = F.team; $("#ftm").onchange = e => { F.team = e.target.value; refreshList(); };
     $("#ft").value = F.type; $("#fpf").value = F.prof; $("#fa").value = F.active; $("#fc").value = F.acct;
     $("#q").oninput = e => { F.q = e.target.value; refreshList(); };
     $("#ft").onchange = e => { F.type = e.target.value; refreshList(); };
@@ -124,12 +131,13 @@ export function createAdmin(ctx) {
       <label>رقم التليفون (اختياري)</label><input id="eph" value="${esc(e.phone || "")}" maxlength="20" dir="ltr" type="tel">
       <label>المهنة</label><select id="epr"><option value="">غير محددة</option>${profs.map(([i, p]) => `<option value="${esc(i)}">${esc(p.name)}</option>`).join("")}</select>
       <label>نوع التعيين</label><select id="ety"><option value="">غير محدد</option><option value="daily">يومية</option><option value="permanent">معين</option></select>
+      <label>الفريق</label><select id="etm"><option value="">بدون فريق</option>${Object.entries(S.teams).sort((a, b) => a[1].name.localeCompare(b[1].name, "ar")).map(([i, t]) => `<option value="${esc(i)}">${esc(t.name)}</option>`).join("")}</select>
       <label>الوردية المعتادة</label><select id="esh"><option value="">غير محددة</option><option value="s1">${esc(shiftName("s1", sh))}</option><option value="s2">${esc(shiftName("s2", sh))}</option></select>
       <label>تاريخ بداية العمل (اختياري)</label><input id="esd" type="date" value="${esc(e.startDate || "")}">
       <label style="display:flex;gap:8px;align-items:center;margin-top:14px"><input id="eac" type="checkbox" style="width:auto" ${e.active !== false ? "checked" : ""}> نشط</label>
       <div id="eerr"></div><button class="btn" id="esv">حفظ</button>
       ${id ? `<button type="button" class="btn no" id="edl">حذف العامل</button>` : ""}<button type="button" class="link" id="ecl">إلغاء</button></form>`);
-    $("#epr").value = e.professionId || ""; $("#ety").value = e.type || ""; $("#esh").value = e.defaultShift || "";
+    $("#epr").value = e.professionId || ""; $("#ety").value = e.type || ""; $("#esh").value = e.defaultShift || ""; $("#etm").value = (e.teamId && S.teams[e.teamId]) ? e.teamId : "";
     $("#ecl").onclick = closeModal;
     const err = m => { $("#eerr").innerHTML = `<div class="msg err">${esc(m)}</div>`; };
     $("#ef").onsubmit = async ev => {
@@ -143,18 +151,21 @@ export function createAdmin(ctx) {
         const idx = await get(ref(db, "fpIndex/" + fp));
         if (idx.exists() && idx.val() !== id) { b.disabled = false; return err("رقم البصمة مستخدم لعامل آخر"); }
         const rec = { name, fp, phone: phone || null, professionId: $("#epr").value || null, type: $("#ety").value || null,
-          defaultShift: $("#esh").value || null, startDate: $("#esd").value || null, active: $("#eac").checked };
+          defaultShift: $("#esh").value || null, teamId: $("#etm").value || null, startDate: $("#esd").value || null, active: $("#eac").checked };
         const up = {}; let eid = id;
         if (!id) {
           eid = push(ref(db, "employees")).key;
           up["employees/" + eid] = { ...strip(rec), accountStatus: "none", createdAt: serverTimestamp() };
           up["fpIndex/" + fp] = eid;
+          if (rec.teamId) up["teamHistory/" + push(ref(db, "teamHistory")).key] = { empId: eid, empName: name, from: null, to: rec.teamId, by: auditEntry("x").uid, at: serverTimestamp() };
           up["auditLogs/" + aKey()] = auditEntry("add_employee", name, { note: "بصمة " + fp });
         } else {
           const changed = [];
           for (const k of Object.keys(rec)) { if ((e[k] ?? null) !== rec[k]) { up["employees/" + id + "/" + k] = rec[k]; changed.push(k); } }
           if (!changed.length) { closeModal(); return toast("لا توجد تغييرات"); }
           up["employees/" + id + "/updatedAt"] = serverTimestamp();
+          if ((e.teamId ?? null) !== rec.teamId) up["teamHistory/" + push(ref(db, "teamHistory")).key] = { empId: id, empName: name, from: e.teamId || null, to: rec.teamId, by: auditEntry("x").uid, at: serverTimestamp() };
+          if (e.teamId && rec.teamId !== e.teamId && S.teams[e.teamId] && S.teams[e.teamId].leaderEmpId === id) { b.disabled = false; return err("هذا العامل قائد فريق «" + S.teams[e.teamId].name + "». غيّر قائد الفريق أولًا من شاشة الفرق."); }
           if (fp !== e.fp) { up["fpIndex/" + e.fp] = null; up["fpIndex/" + fp] = id; }
           if (e.uid && name !== e.name) up["users/" + e.uid + "/name"] = name;
           up["auditLogs/" + aKey()] = auditEntry("update_employee", name, { note: "تغيير: " + changed.join("، ") });
@@ -164,11 +175,14 @@ export function createAdmin(ctx) {
       } catch (er) { b.disabled = false; err(authErr(er)); }
     };
     if (id) $("#edl").onclick = async () => {
+      const led = Object.values(S.teams).find(t => t.leaderEmpId === id);
+      if (led) return err("هذا العامل قائد فريق «" + led.name + "». غيّر قائد الفريق أولًا من شاشة الفرق.");
       if (!confirm(`حذف «${e.name}» نهائيًا؟\nلا يمكن التراجع. إذا كان له سجل حضور فالأفضل إيقافه (إلغاء علامة نشط) بدل الحذف.`)) return;
       try {
         const up = { ["employees/" + id]: null, ["fpIndex/" + e.fp]: null,
           ["auditLogs/" + aKey()]: auditEntry("delete_employee", e.name, { note: "بصمة " + e.fp }) };
         if (e.uid) { up["users/" + e.uid] = null; up["registrationRequests/" + e.uid] = null; }
+        if (e.leaderUid) up["users/" + e.leaderUid] = null;
         await update(ref(db), up); closeModal(); toast("تم حذف العامل");
       } catch (er) { err(authErr(er)); }
     };
@@ -261,5 +275,7 @@ export function createAdmin(ctx) {
     } catch (er) { btn.disabled = false; prog.innerHTML = `<div class="msg err">${esc(authErr(er))}<br>يمكنك إعادة الاستيراد، فلن يتكرر أحد (البصمة فريدة).</div>`; }
   }
 
-  return { vProfs, vWorkers };
+  const T = createTeams(ctx, { modal, closeModal });
+  const AT = createAtt(ctx, { modal, closeModal }), RP = createReports(ctx);
+  return { vProfs, vWorkers, vTeams: T.vTeams, vAtt: AT.vAtt, vAReq: AT.vAReq, leave: AT.leave, pendingCount: AT.pendingCount, vReports: RP.vReports };
 }
