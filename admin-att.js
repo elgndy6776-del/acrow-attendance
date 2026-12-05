@@ -15,10 +15,10 @@ export function createAtt(ctx, util) {
   const maxOt = () => Number(rules().overtimeMaxHours ?? 4);
   const limit = () => Number(rules().monthlyPermissions ?? 2);
 
-  let date = cairoDate(), unsubs = [], A = {}, PL = {};
+  let date = cairoDate(), unsubs = [], A = {}, PL = {}, tab = "s1", undo = null;
   const leave = () => { unsubs.forEach(f => f()); unsubs = []; };
 
-  const shiftOf = e => (e.teamId && PL[e.teamId]) || e.defaultShift || "s1";
+  const shiftOf = e => (e.id && A[e.id] && A[e.id].sh) || (e.id && PL.emp && PL.emp[e.id]) || (e.teamId && PL[e.teamId]) || e.defaultShift || "s1";
   const snap = (eid, e, sh) => ({ sh, tm: e.teamId || null, pr: e.professionId || null, ty: e.type || null });
 
   /* سجلات عامل خلال شهر (للحد الشهري والتقارير) */
@@ -38,86 +38,118 @@ export function createAtt(ctx, util) {
   }
   const clean = o => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== null && v !== undefined));
 
+  const stamp = () => ({ by: auditEntry("x").uid, at: serverTimestamp() });
+  /* كتابة مع حفظ نسخة للتراجع (لما تكون كل التعديلات على اليوم المفتوح) */
+  async function doWrite(up, label) {
+    const keys = Object.keys(up).filter(k => k.startsWith("attendance/")), vals = {};
+    let ok = keys.length > 0;
+    for (const k of keys) { const [, d, eid] = k.split("/"); if (d !== date || k.split("/").length !== 3) { ok = false; break; } vals[k] = A[eid] ? JSON.parse(JSON.stringify(A[eid])) : null; }
+    await update(ref(db), up);
+    undo = ok ? { label, vals } : null; drawUndo();
+  }
+  async function doUndo() {
+    if (!undo) return; const u = undo; undo = null; drawUndo();
+    try { await update(ref(db), { ...u.vals, ["auditLogs/" + aKey()]: auditEntry("undo_attendance", u.label, { note: date }) }); toast("تم التراجع"); } catch (er) { toast(authErr(er), true); }
+  }
+  function drawUndo() { const b = $("#undo"); if (!b) return; b.style.display = undo ? "" : "none"; if (undo) b.textContent = "↩ تراجع: " + undo.label; }
   async function writeRec(eid, d, rec, note, extra = {}) {
     const e = S.employees[eid] || {};
     const up = {
-      ["attendance/" + d + "/" + eid]: rec ? { ...clean(rec), by: auditEntry("x").uid, at: serverTimestamp() } : null,
+      ["attendance/" + d + "/" + eid]: rec ? { ...clean(rec), ...stamp() } : null,
       ["auditLogs/" + aKey()]: auditEntry(rec ? "set_attendance" : "clear_attendance", e.name || eid, { note: `${d}: ${note}` }), ...extra
     };
-    await update(ref(db), up);
+    await doWrite(up, (e.name || "") + " - " + note);
   }
   const txt = r => !r ? "بدون سجل" : `${ST[r.st]}${r.sh ? " · " + shName(r.sh) : ""}${r.ot ? " · سهر " + r.ot + "س" : ""}${r.pm ? " · " + PERM_KIND[r.pm.k] + " (" + num(permHours(r.pm)) + "س" + (r.pm.x ? "، استثناء" : "") + ")" : ""}${r.note ? " · " + r.note : ""}`;
 
   /* ---------- شاشة تسجيل الحضور ---------- */
+  const fpKey = e => { const n = Number(e.fp); return isNaN(n) ? Infinity : n; };
+  const byFp = (a, b) => fpKey(a) - fpKey(b) || String(a.fp).localeCompare(String(b.fp)) || byName(a, b);
+  const SECT = [["permanent", "معين"], ["daily", "يومية"], ["", "نوع غير محدد"]];
+
   function vAtt(live) {
     if (live && view().dataset.v === "att") return draw();
-    leave(); view().dataset.v = "att"; A = {}; PL = {};
+    leave(); view().dataset.v = "att"; A = {}; PL = {}; undo = null;
     view().innerHTML = `<div class="panel"><div class="row" style="align-items:center">
       <button class="btn sm sec" id="dn" style="margin:0">◀</button><input id="dd" type="date" value="${date}" style="flex:1">
       <button class="btn sm sec" id="dp" style="margin:0">▶</button><button class="btn sm sec" id="dt" style="margin:0">اليوم</button></div>
-      <div id="dl" class="k" style="margin-top:6px"></div></div><div id="ds" class="cards"></div><div id="al"></div>`;
+      <div id="dl" class="k" style="margin-top:6px"></div>
+      <button class="btn sm" id="undo" style="display:none;margin:8px 0 0"></button></div>
+      <div class="row" id="tabs"></div><div id="ds" class="cards"></div><details class="panel" id="plan"><summary><b>ورديات الفرق اليوم</b> (اختياري)</summary><div id="pb"></div></details><div id="al"></div>
+      <div class="panel"><button class="btn sm no" data-clrall style="margin:0">مسح كل تسجيلات هذا اليوم</button></div>`;
     const go = d => { if (/^\d{4}-\d{2}-\d{2}$/.test(d)) { date = d; vAtt(false); } };
     $("#dd").onchange = e => go(e.target.value); $("#dn").onclick = () => go(addDays(date, -1)); $("#dp").onclick = () => go(addDays(date, 1)); $("#dt").onclick = () => go(cairoDate());
-    $("#dl").textContent = fmtDay(date);
+    $("#dl").textContent = fmtDay(date); $("#undo").onclick = doUndo;
     unsubs.push(onValue(ref(db, "attendance/" + date), s => { A = s.val() || {}; draw(); }, er => toast(authErr(er), true)));
     unsubs.push(onValue(ref(db, "dailyPlan/" + date), s => { PL = s.val() || {}; draw(); }, er => toast(authErr(er), true)));
-    $("#al").onclick = onClick; $("#al").onchange = onChange;
-  }
-
-  function groups() {
-    const T = Object.entries(S.teams).filter(([, t]) => t.active !== false).map(([id, t]) => ({ id, name: t.name, leader: t.leaderName })).sort(byName);
-    const G = T.map(t => ({ ...t, m: [] })); const none = { id: "", name: "بدون فريق", m: [] };
-    Object.entries(S.employees).forEach(([id, e]) => {
-      if (e.active === false && !A[id]) return;
-      const g = G.find(x => x.id === e.teamId) || none; g.m.push({ id, ...e });
-    });
-    G.push(none); G.forEach(g => g.m.sort(byName)); return G.filter(g => g.m.length);
+    view().onclick = onClick; view().onchange = onChange;
   }
 
   function draw() {
     const box = $("#al"); if (!box) return;
-    const G = groups(), recs = Object.values(A);
-    const c = k => recs.filter(r => r.st === k).length;
+    const W = Object.entries(S.employees).filter(([id, e]) => e.active !== false || A[id]).map(([id, e]) => ({ id, ...e }));
+    const of = sh => W.filter(e => shiftOf(e) === sh), L = of(tab);
+    $("#tabs").innerHTML = ["s1", "s2"].map(k => `<button class="btn ${tab === k ? "" : "sec"}" data-tab="${k}" style="margin:0;flex:1">${esc(shName(k))} (${of(k).filter(e => A[e.id]).length}/${of(k).length})</button>`).join("");
+    const rc = L.map(e => A[e.id]).filter(Boolean), c = k => rc.filter(r => r.st === k).length;
     $("#ds").innerHTML = `<div class="card green"><small>حاضر</small><div class="n">${c("present")}</div></div><div class="card"><small>نصف يوم</small><div class="n">${c("half")}</div></div>
       <div class="card red"><small>غائب</small><div class="n">${c("absent")}</div></div><div class="card"><small>إجازة</small><div class="n">${c("leave")}</div></div>`;
-    const ot = Array.from({ length: maxOt() + 1 }, (_, i) => i);
-    box.innerHTML = G.map(g => {
-      const done = g.m.filter(e => A[e.id]).length;
-      return `<div class="panel"><div class="team-h"><div><b>${esc(g.name)}</b>${g.leader ? `<div class="k">القائد: ${esc(g.leader)}</div>` : ""}</div>
-      ${g.id ? `<select data-pl="${esc(g.id)}"><option value="">وردية الفريق: حسب المعتاد</option><option value="s1">${esc(shName("s1"))}</option><option value="s2">${esc(shName("s2"))}</option></select>` : ""}</div>
-      <div class="k">سُجّل ${done} من ${g.m.length}</div>
-      <button class="btn sm sec" data-all="${esc(g.id)}">تسجيل الكل حاضر</button>
-      ${g.m.map(e => { const r = A[e.id]; const on = r && (r.st === "present" || r.st === "half");
-        return `<div class="wr" data-e="${esc(e.id)}"><div><b>${esc(e.name)}</b> <small class="k">${esc(e.fp)}</small>${e.type === "daily" ? ` <span class="tag">يومية</span>` : ""}${e.active === false ? ` <span class="tag off">غير نشط</span>` : ""}
-        ${r ? `<span class="k"> ${esc(shName(r.sh))}</span>` : ""}</div>
+    const T = Object.entries(S.teams).filter(([, t]) => t.active !== false).sort((a, b) => byName(a[1], b[1]));
+    const pb = $("#pb"); if (pb && !pb.contains(document.activeElement)) { pb.innerHTML = T.map(([id, t]) => `<div class="row" style="align-items:center;margin-top:6px"><span style="flex:1">${esc(t.name)}</span><select data-pl="${esc(id)}" style="width:auto"><option value="">حسب المعتاد</option><option value="s1">${esc(shName("s1"))}</option><option value="s2">${esc(shName("s2"))}</option></select></div>`).join("") || `<div class="k">لا توجد فرق</div>`;
+      pb.querySelectorAll("[data-pl]").forEach(x => { x.value = PL[x.dataset.pl] || ""; }); }
+    const ot = Array.from({ length: maxOt() + 1 }, (_, i) => i), other = tab === "s1" ? "s2" : "s1";
+    box.innerHTML = SECT.map(([ty, nm]) => {
+      const m = L.filter(e => (e.type || "") === ty).sort(byFp); if (!m.length) return "";
+      return `<div class="panel"><div class="team-h"><b>${esc(shName(tab))} - ${nm} (${m.length})</b><span class="k">سُجّل ${m.filter(e => A[e.id]).length}</span></div>
+      <div class="row" style="margin-top:6px"><button class="btn sm sec" data-sec="${ty}" style="margin:0">تسجيل الكل حاضر</button><button class="btn sm sec" data-clr="${ty}" style="margin:0">مسح تسجيل هذا القسم</button></div>
+      ${m.map(e => { const r = A[e.id], on = r && (r.st === "present" || r.st === "half");
+        return `<div class="wr" data-e="${esc(e.id)}"><div><b class="fpn">${esc(e.fp)}</b> <b>${esc(e.name)}</b> <span class="k">${esc((S.professions[e.professionId] || {}).name || "")}${e.teamId && S.teams[e.teamId] ? " · " + esc(S.teams[e.teamId].name) : ""}</span>${e.active === false ? ` <span class="tag off">غير نشط</span>` : ""}</div>
         <div class="chips">${Object.keys(ST).map(k => `<button class="chip ${r && r.st === k ? "act " + k : ""}" data-s="${k}">${ST[k]}</button>`).join("")}</div>
         <div class="row" style="align-items:center;margin-top:6px"><label class="k" style="margin:0">سهر</label>
         <select data-ot ${on ? "" : "disabled"} style="width:auto">${ot.map(i => `<option value="${i}" ${(r && r.ot || 0) === i ? "selected" : ""}>${i}</option>`).join("")}</select>
-        <button class="btn sm sec" data-d style="margin:0">${r && r.pm ? "إذن ✔ " : ""}تفاصيل</button></div>
+        <button class="btn sm sec" data-d style="margin:0">${r && r.pm ? "إذن ✔ " : ""}تفاصيل</button><button class="btn sm sec" data-mv style="margin:0">نقل لـ ${esc(shName(other))}</button></div>
         ${r && (r.pm || r.note) ? `<div class="k">${r.pm ? esc(PERM_KIND[r.pm.k]) + " " + num(permHours(r.pm)) + " س" + (r.pm.x ? " (استثناء)" : "") : ""} ${esc(r.note || "")}</div>` : ""}</div>`; }).join("")}</div>`;
-    }).join("") || `<div class="msg info">لا يوجد عمال. أضف عمالًا أولًا.</div>`;
-    box.querySelectorAll("[data-pl]").forEach(s => { s.value = PL[s.dataset.pl] || ""; });
+    }).join("") || `<div class="msg info">لا يوجد عمال في هذه الوردية. حدّد الوردية المعتادة لكل عامل من شاشة العمال، أو انقل العمال من الوردية الأخرى.</div>`;
+    drawUndo();
   }
 
+  const clearUp = list => { const up = {}; list.forEach(e => { if (A[e.id]) up["attendance/" + date + "/" + e.id] = null; }); return up; };
   async function onClick(e) {
-    const row = e.target.closest("[data-e]"), chip = e.target.closest("[data-s]"), all = e.target.closest("[data-all]"), det = e.target.closest("[data-d]");
+    const row = e.target.closest("[data-e]"), chip = e.target.closest("[data-s]"), det = e.target.closest("[data-d]"), mv = e.target.closest("[data-mv]");
+    const tb = e.target.closest("[data-tab]"), sec = e.target.closest("[data-sec]"), clr = e.target.closest("[data-clr]"), clrAll = e.target.closest("[data-clrall]");
+    const W = () => Object.entries(S.employees).filter(([id, x]) => x.active !== false || A[id]).map(([id, x]) => ({ id, ...x })).filter(x => shiftOf(x) === tab);
     try {
+      if (tb) { tab = tb.dataset.tab; return draw(); }
       if (chip && row) {
-        const eid = row.dataset.e, emp = S.employees[eid], old = A[eid], st = chip.dataset.s;
+        const eid = row.dataset.e, emp = { id: eid, ...S.employees[eid] }, old = A[eid], st = chip.dataset.s;
         if (old && old.st === st) return writeRec(eid, date, null, "إلغاء التسجيل");
         const keep = (st === "present" || st === "half") && old ? { ot: old.ot, pm: old.pm } : {};
-        return writeRec(eid, date, { st, ...snap(eid, emp, old ? old.sh : shiftOf(emp)), ...keep, note: old && old.note }, ST[st]);
+        return writeRec(eid, date, { st, ...snap(eid, emp, shiftOf(emp)), ...keep, note: old && old.note }, ST[st]);
       }
       if (det && row) return openDetail(row.dataset.e);
-      if (all) {
-        const tid = all.dataset.all, up = {}; let n = 0;
-        Object.entries(S.employees).forEach(([id, emp]) => {
-          if (emp.active === false || (emp.teamId || "") !== tid || A[id]) return;
-          up["attendance/" + date + "/" + id] = { st: "present", ...clean(snap(id, emp, shiftOf(emp))), by: auditEntry("x").uid, at: serverTimestamp() }; n++;
-        });
+      if (mv && row) {
+        const eid = row.dataset.e, emp = { id: eid, ...S.employees[eid] }, to = shiftOf(emp) === "s1" ? "s2" : "s1", up = { ["dailyPlan/" + date + "/emp/" + eid]: to };
+        if (A[eid]) up["attendance/" + date + "/" + eid + "/sh"] = to;
+        up["auditLogs/" + aKey()] = auditEntry("move_shift", emp.name, { note: `${date}: ${shName(to)}` });
+        await update(ref(db), up); return toast("تم النقل إلى " + shName(to));
+      }
+      if (sec) {
+        const ty = sec.dataset.sec, up = {}; let n = 0;
+        W().filter(x => (x.type || "") === ty && !A[x.id] && x.active !== false).forEach(x => { up["attendance/" + date + "/" + x.id] = { st: "present", ...clean(snap(x.id, x, shiftOf(x))), ...stamp() }; n++; });
         if (!n) return toast("الكل مسجل بالفعل");
-        up["auditLogs/" + aKey()] = auditEntry("bulk_attendance", tid ? S.teams[tid].name : "بدون فريق", { note: `${date}: ${n} حاضر` });
-        await update(ref(db), up); toast(`تم تسجيل ${n} حاضر`);
+        up["auditLogs/" + aKey()] = auditEntry("bulk_attendance", shName(tab), { note: `${date}: ${n} حاضر` });
+        await doWrite(up, `تسجيل ${n} حاضر`); return toast(`تم تسجيل ${n} حاضر - يمكنك التراجع من الزر أعلى الصفحة`);
+      }
+      if (clr) {
+        const up = clearUp(W().filter(x => (x.type || "") === clr.dataset.clr)), n = Object.keys(up).length;
+        if (!n) return toast("لا توجد تسجيلات لمسحها"); if (!confirm(`مسح ${n} تسجيل؟ (يمكنك التراجع بعدها)`)) return;
+        up["auditLogs/" + aKey()] = auditEntry("bulk_clear_attendance", shName(tab), { note: `${date}: ${n}` });
+        await doWrite(up, `مسح ${n} تسجيل`); return toast("تم المسح");
+      }
+      if (clrAll) {
+        const up = clearUp(Object.entries(S.employees).map(([id, x]) => ({ id, ...x }))), n = Object.keys(up).length;
+        if (!n) return toast("لا توجد تسجيلات"); if (!confirm(`مسح كل تسجيلات هذا اليوم (${n})؟ يمكنك التراجع بعدها.`)) return;
+        up["auditLogs/" + aKey()] = auditEntry("bulk_clear_attendance", "كل اليوم", { note: `${date}: ${n}` });
+        await doWrite(up, `مسح اليوم (${n})`); return toast("تم المسح");
       }
     } catch (er) { toast(authErr(er), true); }
   }
@@ -126,7 +158,7 @@ export function createAtt(ctx, util) {
       const pl = e.target.closest("[data-pl]"), ot = e.target.closest("[data-ot]"), row = e.target.closest("[data-e]");
       if (pl) {
         const tid = pl.dataset.pl, v = pl.value || null, up = { ["dailyPlan/" + date + "/" + tid]: v };
-        Object.entries(A).forEach(([eid, r]) => { const emp = S.employees[eid]; if (emp && emp.teamId === tid) up["attendance/" + date + "/" + eid + "/sh"] = v || emp.defaultShift || "s1"; });
+        Object.entries(S.employees).forEach(([eid, emp]) => { if (emp.teamId !== tid) return; if (PL.emp && PL.emp[eid]) up["dailyPlan/" + date + "/emp/" + eid] = null; if (A[eid]) up["attendance/" + date + "/" + eid + "/sh"] = v || emp.defaultShift || "s1"; });
         up["auditLogs/" + aKey()] = auditEntry("set_team_shift", S.teams[tid].name, { note: `${date}: ${v ? shName(v) : "حسب المعتاد"}` });
         await update(ref(db), up);
       } else if (ot && row) {
@@ -200,7 +232,8 @@ export function createAtt(ctx, util) {
   async function approveReq(uid, rid, r) {
     const emp = S.employees[r.empId]; if (!emp) return toast("العامل غير موجود", true);
     const old = (await get(ref(db, `attendance/${r.date}/${r.empId}`))).val(), p = r.proposed || {};
-    const review = { ["attendanceRequests/" + uid + "/" + rid + "/status"]: "approved", ["attendanceRequests/" + uid + "/" + rid + "/reviewedBy"]: auditEntry("x").uid, ["attendanceRequests/" + uid + "/" + rid + "/reviewedAt"]: serverTimestamp() };
+    const tmUp = r.tm ? { ["teamInbox/" + r.tm + "/" + rid + "/status"]: "approved" } : {};
+    const review = { ...tmUp, ["attendanceRequests/" + uid + "/" + rid + "/status"]: "approved", ["attendanceRequests/" + uid + "/" + rid + "/reviewedBy"]: auditEntry("x").uid, ["attendanceRequests/" + uid + "/" + rid + "/reviewedAt"]: serverTimestamp() };
     if (p.st === "clear") { await writeRec(r.empId, r.date, null, "حذف بطلب", review); return toast("تم اعتماد الطلب"); }
     const st = p.st || (old && old.st); if (!st) return toast("لا يوجد سجل حضور لهذا اليوم؛ الطلب لا يحدد الحالة", true);
     let pm = p.pm !== undefined ? p.pm : (old && old.pm) || null;
@@ -211,7 +244,7 @@ export function createAtt(ctx, util) {
   }
   async function rejectReq(uid, rid, r) {
     const note = prompt("سبب الرفض (اختياري)", ""); if (note === null) return;
-    const up = { ["attendanceRequests/" + uid + "/" + rid + "/status"]: "rejected", ["attendanceRequests/" + uid + "/" + rid + "/reviewedBy"]: auditEntry("x").uid, ["attendanceRequests/" + uid + "/" + rid + "/reviewedAt"]: serverTimestamp(),
+    const up = { ...(r.tm ? { ["teamInbox/" + r.tm + "/" + rid + "/status"]: "rejected" } : {}), ["attendanceRequests/" + uid + "/" + rid + "/status"]: "rejected", ["attendanceRequests/" + uid + "/" + rid + "/reviewedBy"]: auditEntry("x").uid, ["attendanceRequests/" + uid + "/" + rid + "/reviewedAt"]: serverTimestamp(),
       ["auditLogs/" + aKey()]: auditEntry("reject_att_request", r.empName, { note: `${r.date}: ${propTxt(r.proposed)}` }) };
     if (note.trim()) up["attendanceRequests/" + uid + "/" + rid + "/note"] = note.trim().slice(0, 200);
     await update(ref(db), up); toast("تم رفض الطلب");

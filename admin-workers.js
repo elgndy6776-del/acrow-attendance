@@ -277,5 +277,5 @@ export function createAdmin(ctx) {
 
   const T = createTeams(ctx, { modal, closeModal });
   const AT = createAtt(ctx, { modal, closeModal }), RP = createReports(ctx);
-  return { vProfs, vWorkers, vTeams: T.vTeams, vAtt: AT.vAtt, vAReq: AT.vAReq, leave: AT.leave, pendingCount: AT.pendingCount, vReports: RP.vReports };
+  return { vProfs, vWorkers, vTeams: T.vTeams, vAtt: AT.vAtt, vAReq: AT.vAReq, leave: AT.leave, pendingCount: AT.pendingCount, vReports: RP.vReports, vPrint: RP.vPrint };
 }

@@ -1,7 +1,7 @@
 import { ref, get, update, push, onValue, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
 import { ST, SHIFT_NAME, PERM_KIND, cairoDate, addDays, monthDays, fmtDay, num, permHours, monthCalc } from "./core.js";
 
-export const LEADER_PERMS = [["view", "عرض فريقه وحضوره"], ["request", "إرسال طلبات تعديل الحضور"], ["overtime", "طلب ساعات سهر"], ["permission", "طلب أذونات"], ["phones", "رؤية أرقام التليفون"], ["reports", "عرض ملخص الشهر"]];
+export const LEADER_PERMS = [["view", "عرض فريقه وحضوره"], ["request", "إرسال طلبات تعديل الحضور"], ["overtime", "طلب ساعات سهر"], ["permission", "طلب أذونات"], ["phones", "رؤية أرقام التليفون"], ["reports", "عرض ملخص الشهر"], ["approve", "اعتماد طلبات حضور عمال فريقه"]];
 
 export function createRoles(ctx) {
   const { db, auth, S, esc, toast, authErr, shell, signOut } = ctx;
@@ -46,7 +46,10 @@ export function createRoles(ctx) {
       if (Object.values(reqs).some(r => r.status === "pending" && r.date === today && JSON.stringify(r.proposed) === JSON.stringify(proposed))) return err("لديك طلب مماثل قيد المراجعة");
       const b = $("#wsv"); b.disabled = true;
       try {
-        await update(ref(db), { [`attendanceRequests/${uid}/${push(ref(db, "attendanceRequests/" + uid)).key}`]: { kind: "self", empId: u.empId, empName: e.name || u.name, date: today, proposed, status: "pending", byName: e.name || u.name, createdAt: serverTimestamp() } });
+        const rid = push(ref(db, "attendanceRequests/" + uid)).key, body = { kind: "self", empId: u.empId, empName: e.name || u.name, date: today, proposed, status: "pending", byName: e.name || u.name, createdAt: serverTimestamp() };
+        const up = { [`attendanceRequests/${uid}/${rid}`]: e.teamId ? { ...body, tm: e.teamId } : body };
+        if (e.teamId) up[`teamInbox/${e.teamId}/${rid}`] = { ...body, wuid: uid, tm: e.teamId };
+        await update(ref(db), up);
         toast("تم إرسال الطلب"); $("#werr").innerHTML = "";
       } catch (er) { err(authErr(er)); }
       b.disabled = false;
@@ -69,10 +72,28 @@ export function createRoles(ctx) {
     shell(`<div class="msg ok">قائد فريق: <b>${esc(myTeams.map(t => t.name).join("، "))}</b></div>
       <div class="panel"><div class="row" style="align-items:center"><button class="btn sm sec" id="ln" style="margin:0">◀</button><input id="ld" type="date" style="flex:1"><button class="btn sm sec" id="lp" style="margin:0">▶</button></div><div id="lc" class="k" style="margin-top:6px"></div></div>
       <div class="panel"><h2>الفريق (${mem.length})</h2><div id="lm"></div></div>
+      ${P.approve ? `<div class="panel"><h2>طلبات حضور العمال (تحتاج اعتمادك)</h2><div id="lin"></div></div>` : ""}
       <div class="panel"><h2>طلباتي</h2><div id="lq"></div></div>${P.reports ? `<div class="panel"><h2>ملخص الشهر</h2><div id="lmon" class="k">...</div></div>` : ""}${out()}`);
     $("#lo").onclick = () => { if (unsub) unsub(); signOut(auth); };
     const uid = auth.currentUser.uid;
     onValue(ref(db, "attendanceRequests/" + uid), s => { reqs = s.val() || {}; if ($("#lq")) $("#lq").innerHTML = reqCards(reqs, shn); }, () => {});
+    if (P.approve) {
+      let inbox = {};
+      const drawIn = () => {
+        const L = Object.entries(inbox).filter(([, r]) => r.status === "pending").sort((a, b) => (a[1].createdAt || 0) - (b[1].createdAt || 0));
+        $("#lin").innerHTML = L.map(([key, r]) => { const tm = r.tm, can = r.proposed && r.proposed.st === "present" && !r.proposed.pm;
+          return `<div class="req"><b>${esc(r.empName)}</b><div class="k">${esc(r.date)} · ${esc(propTxt(r.proposed || {}, shn))}</div>${can ? `<div style="margin-top:8px"><button class="btn sm ok" data-ok="${esc(tm + "|" + key)}">اعتماد</button><button class="btn sm no" data-no="${esc(tm + "|" + key)}">رفض</button></div>` : `<div class="k">هذا الطلب تعتمده الإدارة</div>`}</div>`; }).join("") || `<div class="msg info">لا توجد طلبات</div>`;
+      };
+      myTeams.forEach(t => onValue(ref(db, "teamInbox/" + t.id), s => { Object.keys(inbox).forEach(k => { if (inbox[k].tm === t.id) delete inbox[k]; }); Object.entries(s.val() || {}).forEach(([k, v]) => { inbox[k] = { ...v, tm: t.id }; }); drawIn(); }, () => {}));
+      $("#lin").onclick = async e => {
+        const ok = e.target.closest("[data-ok]"), no = e.target.closest("[data-no]"), b = ok || no; if (!b) return;
+        const [tm, key] = (ok ? b.dataset.ok : b.dataset.no).split("|"), r = inbox[key]; if (!r) return; b.disabled = true;
+        const up = { [`attendanceRequests/${r.wuid}/${key}/status`]: ok ? "approved" : "rejected", [`attendanceRequests/${r.wuid}/${key}/reviewedBy`]: uid, [`attendanceRequests/${r.wuid}/${key}/reviewedAt`]: serverTimestamp(),
+          [`teamInbox/${tm}/${key}/status`]: ok ? "approved" : "rejected" };
+        if (ok) { const em = emps[r.empId] || {}; up[`attendance/${r.date}/${r.empId}`] = { st: "present", sh: (r.proposed && r.proposed.sh) || em.defaultShift || "s1", tm: em.teamId || tm, ...(em.professionId ? { pr: em.professionId } : {}), ...(em.type ? { ty: em.type } : {}), by: uid, at: serverTimestamp() }; }
+        try { await update(ref(db), up); toast(ok ? "تم اعتماد الحضور" : "تم الرفض"); } catch (er) { toast(authErr(er), true); b.disabled = false; }
+      };
+    }
     const draw = () => {
       $("#lc").textContent = fmtDay(date);
       $("#lm").innerHTML = mem.map(e => { const r = A[e.id]; return `<div class="wr" data-e="${esc(e.id)}"><b>${esc(e.name)}</b> <small class="k">${esc(e.fp)}</small>${P.phones && e.phone ? ` <small class="k" dir="ltr">${esc(e.phone)}</small>` : ""}

@@ -71,7 +71,7 @@ const ACTIONS = {
   approve_registration: "اعتماد طلب تسجيل", reject_registration: "رفض طلب تسجيل",
   update_settings: "تعديل الإعدادات", init_settings: "إنشاء الإعدادات الأولية", init_admin: "تهيئة حساب المدير",
   add_employee: "إضافة عامل", update_employee: "تعديل عامل", delete_employee: "حذف عامل", import_employees: "استيراد عمال من Excel",
-  set_attendance: "تسجيل حضور", clear_attendance: "حذف سجل حضور", bulk_attendance: "تسجيل جماعي للحضور", set_team_shift: "تحديد وردية فريق", reject_att_request: "رفض طلب حضور", add_leader: "إنشاء حساب قائد", update_leader: "تعديل صلاحيات قائد",
+  set_attendance: "تسجيل حضور", move_shift: "نقل عامل لوردية", undo_attendance: "تراجع عن عملية حضور", bulk_clear_attendance: "مسح جماعي للحضور", clear_attendance: "حذف سجل حضور", bulk_attendance: "تسجيل جماعي للحضور", set_team_shift: "تحديد وردية فريق", reject_att_request: "رفض طلب حضور", add_leader: "إنشاء حساب قائد", update_leader: "تعديل صلاحيات قائد",
   add_team: "إضافة فريق", update_team: "تعديل فريق", delete_team: "حذف فريق", seed_teams: "إنشاء فرق القادة", team_members: "تعديل أعضاء فريق",
   add_profession: "إضافة مهنة", rename_profession: "تعديل اسم مهنة", toggle_profession: "تغيير حالة مهنة", delete_profession: "حذف مهنة"
 };
@@ -185,7 +185,7 @@ function renderMessage(title, text, logout) {
   if (logout) $("#lo").onclick = () => signOut(auth);
 }
 /* ---------- لوحة المدير ---------- */
-const NAV = [["dashboard", "لوحة التحكم"], ["att", "تسجيل الحضور"], ["areq", "طلبات الحضور"], ["reports", "التقارير"], ["workers", "العمال"], ["teams", "الفرق"], ["professions", "المهن"], ["requests", "طلبات التسجيل"], ["settings", "الإعدادات"], ["audit", "سجل العمليات"]];
+const NAV = [["dashboard", "لوحة التحكم"], ["att", "تسجيل الحضور"], ["areq", "طلبات الحضور"], ["reports", "التقارير"], ["print", "أوراق الطباعة"], ["workers", "العمال"], ["teams", "الفرق"], ["professions", "المهن"], ["requests", "طلبات التسجيل"], ["settings", "الإعدادات"], ["audit", "سجل العمليات"]];
 async function startAdmin() {
   document.body.classList.add("admin");
   await ensureSettings();
@@ -216,9 +216,9 @@ function paint(live) {
   $("#ttl").textContent = NAV.find(x => x[0] === S.view)[1];
   if (live && (S.view === "settings")) return; // لا نقاطع التعديل أثناء الكتابة
   if (live && S.view === "audit") return;
-  if (live && S.view === "reports") return;
+  if (live && (S.view === "reports" || S.view === "print")) return;
   if (!live) { $("#view").onclick = null; $("#view").onchange = null; delete $("#view").dataset.v; W.leave(); }
-  ({ dashboard: vDash, requests: vReq, settings: vSettings, audit: vAudit, workers: () => W.vWorkers(live), professions: () => W.vProfs(live), att: () => W.vAtt(live), areq: () => W.vAReq(live), reports: () => W.vReports(live), teams: () => W.vTeams(live) })[S.view]();
+  ({ dashboard: vDash, requests: vReq, settings: vSettings, audit: vAudit, workers: () => W.vWorkers(live), professions: () => W.vProfs(live), att: () => W.vAtt(live), areq: () => W.vAReq(live), reports: () => W.vReports(live), print: () => W.vPrint(live), teams: () => W.vTeams(live) })[S.view]();
 }
 async function vDash() {
   const emps = Object.values(S.employees), today = cairoDate();
