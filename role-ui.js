@@ -1,5 +1,5 @@
 import { ref, get, update, push, onValue, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
-import { ST, SHIFT_NAME, PERM_KIND, cairoDate, addDays, monthDays, fmtDay, num, permHours, monthCalc, listen, matchEmp } from "./core.js";
+import { ST, SHIFT_NAME, PERM_KIND, cairoDate, addDays, monthDays, fmtDay, num, permHours, monthCalc, listen, matchEmp, voiceErr } from "./core.js";
 
 export const LEADER_PERMS = [["view", "عرض العمال وحضورهم"], ["record", "تحضير الحضور مباشرة (تسجيل أول مرة)"], ["s1", "تحضير الوردية الأولى"], ["s2", "تحضير الوردية الثانية"], ["request", "إرسال طلبات تعديل الحضور"], ["overtime", "طلب ساعات سهر"], ["permission", "طلب أذونات"], ["phones", "رؤية أرقام التليفون"], ["reports", "عرض ملخص الشهر"], ["approve", "اعتماد طلبات حضور عمال فريقه"]];
 
@@ -106,7 +106,7 @@ export function createRoles(ctx) {
       const ok = listen(alts => {
         for (const t of alts) { const m = matchEmp(E, t); if (m.length) { q = t; vids = m.map(x => x.id); $("#lq").value = t; vo.textContent = "سمعت: " + t; return draw(); } }
         q = alts[0] || ""; vids = []; $("#lq").value = q; vo.textContent = "ما لقيتش عامل بالاسم: " + q; draw();
-      }, () => { b.disabled = false; }, er => { b.disabled = false; vo.textContent = er === "not-allowed" ? "اسمح للمتصفح باستخدام الميكروفون" : "تعذر التعرف على الصوت (" + er + ")"; });
+      }, got => { b.disabled = false; if (!got) vo.textContent = "ما سمعتش حاجة. اضغط 🎤 وابدأ الكلام فورًا بعد ظهور «اتكلم دلوقتي»."; }, er => { b.disabled = false; vo.textContent = voiceErr(er); }, t => { vo.textContent = t; });
       if (!ok) { b.disabled = false; vo.textContent = "المتصفح لا يدعم البحث الصوتي. استخدم Chrome على الموبايل."; }
     };
     reload();

@@ -1,6 +1,6 @@
 import { ref, get, update, push, onValue, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
 import { nk, normDigits } from "./import-logic.js";
-import { ST, SHIFT_NAME, PERM_KIND, cairoDate, addDays, monthDays, permHours, dayCalc, fmtDay, num, listen, matchEmp } from "./core.js";
+import { ST, SHIFT_NAME, PERM_KIND, cairoDate, addDays, monthDays, permHours, dayCalc, fmtDay, num, listen, matchEmp, voiceErr } from "./core.js";
 
 export function createAtt(ctx, util) {
   const { db, S, esc, toast, auditEntry, authErr } = ctx;
@@ -92,7 +92,7 @@ export function createAtt(ctx, util) {
         const W = Object.entries(S.employees).filter(([id, x]) => x.active !== false || A[id]).map(([id, x]) => ({ id, ...x }));
         for (const t of alts) { const m = matchEmp(W, t); if (m.length) { Q = { t, ids: m.map(x => x.id) }; $("#aq").value = t; vo.textContent = "سمعت: " + t; return draw(); } }
         Q = { t: alts[0] || "", ids: [] }; $("#aq").value = alts[0] || ""; vo.textContent = "ما لقيتش عامل بالاسم: " + (alts[0] || ""); draw();
-      }, () => { b.disabled = false; }, er => { b.disabled = false; vo.textContent = er === "not-allowed" ? "اسمح للمتصفح باستخدام الميكروفون" : "تعذر التعرف على الصوت (" + er + ")"; });
+      }, got => { b.disabled = false; if (!got) vo.textContent = "ما سمعتش حاجة. اضغط 🎤 وابدأ الكلام فورًا بعد ظهور «اتكلم دلوقتي»."; }, er => { b.disabled = false; vo.textContent = voiceErr(er); }, t => { vo.textContent = t; });
       if (!ok) { b.disabled = false; vo.textContent = "المتصفح لا يدعم البحث الصوتي. استخدم Chrome على الموبايل."; }
     };
   }

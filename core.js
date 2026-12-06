@@ -69,20 +69,29 @@ export function daySummary(recs, employees, professions, filter = {}) {
 }
 
 // ---- البحث الصوتي (Web Speech API - مجاني، يعمل في Chrome على الموبايل) ----
-export function listen(onAlts, onEnd, onErr) {
+export const voiceErr = c => ({ "not-allowed": "الميكروفون غير مسموح: اضغط على القفل بجانب عنوان الموقع ← الأذونات ← الميكروفون ← سماح، ثم أعد المحاولة", "service-not-allowed": "خدمة الصوت غير مسموحة في هذا المتصفح. افتح الموقع من Chrome (وليس من التطبيق المثبّت)",
+  "no-speech": "ما سمعتش صوت. اضغط 🎤 وابدأ الكلام فورًا", "audio-capture": "مفيش ميكروفون شغال في الجهاز", "network": "البحث الصوتي يحتاج إنترنت", "language-not-supported": "اللغة العربية غير مدعومة في هذا الجهاز", "aborted": "اتقطع التسجيل، جرّب تاني" }[c] || ("تعذر التعرف على الصوت (" + c + ")"));
+export function listen(onAlts, onEnd, onErr, onStatus) {
   const SR = typeof window !== "undefined" && (window.SpeechRecognition || window.webkitSpeechRecognition); if (!SR) return false;
-  const r = new SR(); r.lang = "ar-EG"; r.interimResults = false; r.maxAlternatives = 4; r.continuous = false;
-  r.onresult = e => onAlts([...e.results[0]].map(a => a.transcript)); r.onerror = e => onErr && onErr(e.error); r.onend = () => onEnd && onEnd();
+  const r = new SR(); let got = false; r.lang = "ar-EG"; r.interimResults = true; r.maxAlternatives = 4; r.continuous = false;
+  r.onstart = () => onStatus && onStatus("🎙️ اتكلم دلوقتي...");
+  r.onspeechstart = () => onStatus && onStatus("🎙️ سامعك... كمّل");
+  r.onresult = e => { const res = e.results[e.results.length - 1]; if (!res.isFinal) { onStatus && onStatus("سمعت: " + res[0].transcript + " ..."); return; } got = true; onAlts([...res].map(a => a.transcript)); };
+  r.onnomatch = () => onStatus && onStatus("ما فهمتش الكلام، جرّب تاني");
+  r.onerror = e => { got = true; onErr && onErr(e.error); };
+  r.onend = () => onEnd && onEnd(got);
   try { r.start(); } catch (_) { return false; } return true;
 }
+const lev = (a, b) => { const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]); for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); return d[a.length][b.length]; };
 // مطابقة نص منطوق (اسم أو رقم بصمة) مع قائمة عمال
 export function matchEmp(list, text) {
   const t = nk(normDigits(text)).replace(/[.,،؟?!]/g, "").trim(), dig = t.replace(/\s/g, "");
   if (/^\d+$/.test(dig)) { const ex = list.filter(e => String(e.fp) === dig); if (ex.length) return ex; }
   const toks = t.split(" ").filter(Boolean); if (!toks.length) return [];
   const sc = list.map(e => { const w = nk(e.name).split(" "); let s = 0;
-    toks.forEach(k => { if (w.includes(k)) s += 2; else if (w.some(x => x.length > 2 && k.length > 2 && (x.startsWith(k) || k.startsWith(x)))) s += 1; });
+    toks.forEach(k => { if (w.includes(k)) s += 3; else if (w.some(x => x.length > 2 && k.length > 2 && (x.startsWith(k) || k.startsWith(x)))) s += 2; else if (k.length >= 4 && w.some(x => x.length >= 4 && lev(x, k) <= 1)) s += 1; });
     return [e, s]; }).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]);
   if (!sc.length) return []; const best = sc[0][1];
-  return sc.filter(x => x[1] === best).slice(0, 8).map(x => x[0]);
+  return sc.filter(x => x[1] >= Math.max(1, best - 1)).slice(0, 8).map(x => x[0]);
 }
