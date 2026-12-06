@@ -1,3 +1,4 @@
+import { nk, normDigits } from "./import-logic.js";
 // منطق الحضور والحسابات (دوال نقية قابلة للاختبار)
 export const ST = { present: "حاضر", absent: "غائب", half: "نصف يوم", leave: "إجازة" };
 export const ST_SHORT = { present: "ح", absent: "غ", half: "½", leave: "إ" };
@@ -65,4 +66,23 @@ export function daySummary(recs, employees, professions, filter = {}) {
     add(pid || "none", pid && professions[pid] ? professions[pid].name : "غير محددة", rec, dayCalc(rec, filter.rules, filter.shifts));
   }
   return { rows: Object.values(rows).sort((a, b) => b.n - a.n), tot };
+}
+
+// ---- البحث الصوتي (Web Speech API - مجاني، يعمل في Chrome على الموبايل) ----
+export function listen(onAlts, onEnd, onErr) {
+  const SR = typeof window !== "undefined" && (window.SpeechRecognition || window.webkitSpeechRecognition); if (!SR) return false;
+  const r = new SR(); r.lang = "ar-EG"; r.interimResults = false; r.maxAlternatives = 4; r.continuous = false;
+  r.onresult = e => onAlts([...e.results[0]].map(a => a.transcript)); r.onerror = e => onErr && onErr(e.error); r.onend = () => onEnd && onEnd();
+  try { r.start(); } catch (_) { return false; } return true;
+}
+// مطابقة نص منطوق (اسم أو رقم بصمة) مع قائمة عمال
+export function matchEmp(list, text) {
+  const t = nk(normDigits(text)).replace(/[.,،؟?!]/g, "").trim(), dig = t.replace(/\s/g, "");
+  if (/^\d+$/.test(dig)) { const ex = list.filter(e => String(e.fp) === dig); if (ex.length) return ex; }
+  const toks = t.split(" ").filter(Boolean); if (!toks.length) return [];
+  const sc = list.map(e => { const w = nk(e.name).split(" "); let s = 0;
+    toks.forEach(k => { if (w.includes(k)) s += 2; else if (w.some(x => x.length > 2 && k.length > 2 && (x.startsWith(k) || k.startsWith(x)))) s += 1; });
+    return [e, s]; }).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]);
+  if (!sc.length) return []; const best = sc[0][1];
+  return sc.filter(x => x[1] === best).slice(0, 8).map(x => x[0]);
 }

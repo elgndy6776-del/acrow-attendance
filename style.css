@@ -80,3 +80,18 @@ main{padding:14px;max-width:900px;margin:0 auto}
 .pt thead{display:table-header-group}.pt tr{break-inside:avoid;page-break-inside:avoid}.pt td.bx{min-width:9mm}.pt th.dc{min-width:6mm;padding:0 1px;font-size:10px}
 .psig{margin-top:6mm;font-size:12px}
 @media print{.psheet{border:0;margin:0;padding:0;overflow:visible}.psheet:last-child{page-break-after:auto;break-after:auto}.pt td{height:8.2mm}.top,.side,.shade{display:none!important}}
+.rp{max-width:460px;margin:10px auto;background:#e9edf6;padding:10px;border-radius:10px;font-family:inherit}
+.rhead{background:#14235a;color:#fff;border-radius:8px;padding:14px 12px 10px;border-bottom:3px solid #c8202f;text-align:start}
+.rt1{font-size:22px;font-weight:800;line-height:1.3}.rlogo{background:#fff;border-radius:8px;display:inline-block;padding:4px 14px;margin:10px 0}.rlogo img{height:46px;display:block}
+.rdate{font-size:13px;opacity:.95}
+.rsec{margin-top:12px}.rbar{background:#14235a;color:#fff;border-radius:8px 8px 0 0;padding:10px 12px;font-weight:700;font-size:14px;border-bottom:3px solid #c8202f}
+.rcards{display:flex;gap:10px;margin:10px 0}.rc{flex:1;background:#fff;border-radius:8px;padding:8px 10px;text-align:start;border-inline-end:5px solid #2750c8;box-shadow:0 1px 3px #0002}
+.rc.b1{border-inline-end-color:#14235a}.rc.b2{border-inline-end-color:#2750c8}.rc small{display:block;color:#445;font-size:12px}.rc b{font-size:34px;line-height:1.1;color:#2750c8}.rc.b1 b{color:#14235a}
+.rt{width:100%;border-collapse:collapse;font-size:17px}.rt th{background:#14235a;color:#fff;padding:7px;text-align:center}.rt td{padding:7px 12px;text-align:center;border:1px solid #fff;font-weight:600}
+.rt td:first-child{text-align:start}.rt tr.o1 td{background:#fde4c6}.rt tr.o2 td{background:#e1eaf9}.rt tr.tt td{background:#14235a;color:#fff;font-weight:800}
+@media print{.rp{max-width:none;background:#fff}}
+.pt.month{table-layout:fixed;font-size:10px}.pt.month th,.pt.month td{padding:0 1px;height:7mm}
+.pt.month td:nth-child(2){text-align:start;padding:0 3px;overflow:hidden;white-space:nowrap}.pt.month td:nth-child(3){overflow:hidden;white-space:nowrap}
+.pt.month th.dc{font-size:9px}.pt.month td.bx{min-width:0}
+.pt .rh{display:flex;align-items:center;gap:10px}.pt .rh img{height:11mm;width:auto}.pt .rh h3{font-size:15px;margin:0}
+@media print{html,body,main,#view,#app{background:#fff!important}}

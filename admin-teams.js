@@ -139,11 +139,12 @@ export function createTeams(ctx, util) {
     };
   }
 
-  async function openAccount(tid) {
-    const t = S.teams[tid], L = t && S.employees[t.leaderEmpId]; if (!L) return toast("حدد قائد الفريق أولًا", true);
+  function openAccount(tid) { const t = S.teams[tid]; if (!t || !S.employees[t.leaderEmpId]) return toast("حدد قائد الفريق أولًا", true); return openLeader(t.leaderEmpId); }
+  async function openLeader(empId) {
+    const L = S.employees[empId]; if (!L) return toast("العامل غير موجود", true);
     const has = !!L.leaderUid; let u = null;
     if (has) { try { u = (await get(ref(db, "users/" + L.leaderUid))).val(); } catch (er) { return toast(authErr(er), true); } }
-    const P = (u && u.perms) || { view: true, request: true, overtime: true, permission: true, phones: false, reports: true };
+    const P = (u && u.perms) || { view: true, record: true, s1: true, s2: true, request: true, overtime: true, permission: false, phones: false, reports: true, approve: false };
     modal(`<h2>حساب القائد: ${esc(L.name)}</h2><form id="af">
       ${has ? `<div class="msg info">البريد: <b dir="ltr">${esc((u && u.email) || "")}</b><br>لتغيير كلمة السر استخدم Firebase Console ← Authentication.</div>`
         : `<label>البريد الإلكتروني</label><input id="aem" type="email" dir="ltr" required><label>كلمة السر (6 أحرف على الأقل)</label><input id="apw" type="text" dir="ltr" minlength="6" required>`}
@@ -162,13 +163,44 @@ export function createTeams(ctx, util) {
         } else {
           const em = $("#aem").value.trim(), pw = $("#apw").value;
           const uid = await ctx.createAuthUser(em, pw);
-          await update(ref(db), { ["users/" + uid]: { role: "leader", active: true, empId: t.leaderEmpId, name: L.name, email: em, perms, createdAt: serverTimestamp() },
-            ["employees/" + t.leaderEmpId + "/leaderUid"]: uid, ["auditLogs/" + aKey()]: auditEntry("add_leader", L.name, { note: em }) });
+          await update(ref(db), { ["users/" + uid]: { role: "leader", active: true, empId, name: L.name, email: em, perms, createdAt: serverTimestamp() },
+            ["employees/" + empId + "/leaderUid"]: uid, ["auditLogs/" + aKey()]: auditEntry("add_leader", L.name, { note: em }) });
         }
         closeModal(); toast("تم الحفظ");
       } catch (er) { b.disabled = false; err(er.code === "auth/email-already-in-use" ? "البريد مستخدم بالفعل" : er.code === "auth/weak-password" ? "كلمة السر ضعيفة" : er.code === "auth/invalid-email" ? "البريد غير صحيح" : authErr(er)); }
     };
   }
 
-  return { vTeams };
+  /* ---------- شاشة القادة (بدون ربط بفريق) ---------- */
+  function vLeaders() {
+    const U = Object.entries(S.users || {}).filter(([, u]) => u.role === "leader").map(([uid, u]) => ({ uid, ...u })).sort((a, b) => String(a.name).localeCompare(String(b.name), "ar"));
+    const pn = Object.fromEntries(LEADER_PERMS);
+    view().innerHTML = `<div class="panel"><button class="btn" id="addl" style="margin:0">+ إضافة قائد</button>
+      <div class="k" style="margin-top:8px">القائد ليس مربوطًا باسم فريق: تحدد له أي ورديات يحضّرها (الأولى والثانية)، ويقدر يحضّر أي عامل في الوردية حتى لو كان من فريق آخر.</div></div>
+      ${U.map(u => { const P = u.perms || {}; return `<div class="req"><b>${esc(u.name)}</b> ${u.active === false ? `<span class="tag off">موقوف</span>` : `<span class="tag ok">مفعّل</span>`}
+        <div class="k" dir="ltr" style="text-align:start">${esc(u.email || "")}</div>
+        <div class="k">يحضّر: ${[P.record && P.s1 ? "الوردية الأولى" : "", P.record && P.s2 ? "الوردية الثانية" : ""].filter(Boolean).join(" + ") || "لا يحضّر مباشرة"} · صلاحيات مفعّلة: ${Object.keys(P).filter(k => P[k] && pn[k]).length} من ${LEADER_PERMS.length}</div>
+        <div style="margin-top:8px"><button class="btn sm sec" data-a="perm" data-i="${esc(u.empId)}">الصلاحيات</button><button class="btn sm sec" data-a="tog" data-i="${esc(u.uid)}">${u.active === false ? "تفعيل" : "إيقاف"}</button><button class="btn sm no" data-a="del" data-i="${esc(u.uid)}">حذف الحساب</button></div></div>`; }).join("") || `<div class="msg info">لا يوجد قادة بعد. اضغط «إضافة قائد».</div>`}`;
+    $("#addl").onclick = openPicker;
+    view().onclick = async e => {
+      const b = e.target.closest("[data-a]"); if (!b) return; const i = b.dataset.i;
+      try {
+        if (b.dataset.a === "perm") openLeader(i);
+        else if (b.dataset.a === "tog") { const u = S.users[i]; await update(ref(db), { ["users/" + i + "/active"]: u.active === false, ["auditLogs/" + aKey()]: auditEntry("update_leader", u.name, { note: u.active === false ? "تفعيل" : "إيقاف" }) }); }
+        else if (b.dataset.a === "del") { const u = S.users[i]; if (!confirm(`حذف حساب القائد «${u.name}»؟ لن يستطيع الدخول. (بيانات العامل لا تُحذف)`)) return;
+          await update(ref(db), { ["users/" + i]: null, ["employees/" + u.empId + "/leaderUid"]: null, ["auditLogs/" + aKey()]: auditEntry("delete_leader", u.name) }); toast("تم حذف الحساب"); }
+      } catch (er) { toast(authErr(er), true); }
+    };
+  }
+  function openPicker() {
+    const C = Object.entries(S.employees).filter(([, e]) => e.active !== false && !e.leaderUid).map(([id, e]) => ({ id, ...e })).sort((a, b) => String(a.name).localeCompare(String(b.name), "ar"));
+    modal(`<h2>اختر القائد من قائمة العمال</h2><input id="lq2" placeholder="بحث بالاسم أو البصمة"><div id="ll" style="max-height:50vh;overflow:auto;margin-top:8px"></div><button type="button" class="link" id="lcl">إلغاء</button>`);
+    $("#lcl").onclick = closeModal;
+    const draw = () => { const q = nk($("#lq2").value), qd = normDigits($("#lq2").value);
+      $("#ll").innerHTML = C.filter(e => !q || nk(e.name).includes(q) || String(e.fp).includes(qd)).slice(0, 60).map(e => `<div class="req clk" data-p="${esc(e.id)}"><b>${esc(e.name)}</b> <small class="k">${esc(e.fp)} · ${e.type === "permanent" ? "معين" : "يومية"}</small></div>`).join(""); };
+    $("#lq2").oninput = draw; draw();
+    $("#ll").onclick = e => { const c = e.target.closest("[data-p]"); if (c) openLeader(c.dataset.p); };
+  }
+
+  return { vTeams, vLeaders };
 }

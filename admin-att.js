@@ -1,6 +1,6 @@
 import { ref, get, update, push, onValue, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
 import { nk, normDigits } from "./import-logic.js";
-import { ST, SHIFT_NAME, PERM_KIND, cairoDate, addDays, monthDays, permHours, dayCalc, fmtDay, num } from "./core.js";
+import { ST, SHIFT_NAME, PERM_KIND, cairoDate, addDays, monthDays, permHours, dayCalc, fmtDay, num, listen, matchEmp } from "./core.js";
 
 export function createAtt(ctx, util) {
   const { db, S, esc, toast, auditEntry, authErr } = ctx;
@@ -15,7 +15,7 @@ export function createAtt(ctx, util) {
   const maxOt = () => Number(rules().overtimeMaxHours ?? 4);
   const limit = () => Number(rules().monthlyPermissions ?? 2);
 
-  let date = cairoDate(), unsubs = [], A = {}, PL = {}, tab = "s1", undo = null;
+  let date = cairoDate(), unsubs = [], A = {}, PL = {}, tab = "s1", undo = null, Q = { t: "", ids: null };
   const leave = () => { unsubs.forEach(f => f()); unsubs = []; };
 
   const shiftOf = e => (e.id && A[e.id] && A[e.id].sh) || (e.id && PL.emp && PL.emp[e.id]) || (e.teamId && PL[e.teamId]) || e.defaultShift || "s1";
@@ -75,7 +75,8 @@ export function createAtt(ctx, util) {
       <button class="btn sm sec" id="dp" style="margin:0">▶</button><button class="btn sm sec" id="dt" style="margin:0">اليوم</button></div>
       <div id="dl" class="k" style="margin-top:6px"></div>
       <button class="btn sm" id="undo" style="display:none;margin:8px 0 0"></button></div>
-      <div class="row" id="tabs"></div><div id="ds" class="cards"></div><details class="panel" id="plan"><summary><b>ورديات الفرق اليوم</b> (اختياري)</summary><div id="pb"></div></details><div id="al"></div>
+      <div class="row" id="tabs"></div>
+      <div class="panel"><div class="row" style="align-items:center"><input id="aq" placeholder="بحث بالاسم أو رقم البصمة" style="flex:1"><button class="btn" id="amic" style="margin:0" title="بحث صوتي">🎤</button></div><div id="avo" class="k" style="margin-top:6px">اضغط 🎤 وانطق الاسم أو رقم البصمة، يظهر العامل وتسجّله، وبعدها اضغط 🎤 تاني للتالي.</div></div><div id="ds" class="cards"></div><details class="panel" id="plan"><summary><b>ورديات الفرق اليوم</b> (اختياري)</summary><div id="pb"></div></details><div id="al"></div>
       <div class="panel"><button class="btn sm no" data-clrall style="margin:0">مسح كل تسجيلات هذا اليوم</button></div>`;
     const go = d => { if (/^\d{4}-\d{2}-\d{2}$/.test(d)) { date = d; vAtt(false); } };
     $("#dd").onchange = e => go(e.target.value); $("#dn").onclick = () => go(addDays(date, -1)); $("#dp").onclick = () => go(addDays(date, 1)); $("#dt").onclick = () => go(cairoDate());
@@ -83,12 +84,24 @@ export function createAtt(ctx, util) {
     unsubs.push(onValue(ref(db, "attendance/" + date), s => { A = s.val() || {}; draw(); }, er => toast(authErr(er), true)));
     unsubs.push(onValue(ref(db, "dailyPlan/" + date), s => { PL = s.val() || {}; draw(); }, er => toast(authErr(er), true)));
     view().onclick = onClick; view().onchange = onChange;
+    Q = { t: "", ids: null };
+    $("#aq").oninput = e => { Q = { t: e.target.value, ids: null }; draw(); };
+    $("#amic").onclick = () => {
+      const vo = $("#avo"), b = $("#amic"); b.disabled = true; vo.textContent = "🎙️ اتكلم دلوقتي...";
+      const ok = listen(alts => {
+        const W = Object.entries(S.employees).filter(([id, x]) => x.active !== false || A[id]).map(([id, x]) => ({ id, ...x }));
+        for (const t of alts) { const m = matchEmp(W, t); if (m.length) { Q = { t, ids: m.map(x => x.id) }; $("#aq").value = t; vo.textContent = "سمعت: " + t; return draw(); } }
+        Q = { t: alts[0] || "", ids: [] }; $("#aq").value = alts[0] || ""; vo.textContent = "ما لقيتش عامل بالاسم: " + (alts[0] || ""); draw();
+      }, () => { b.disabled = false; }, er => { b.disabled = false; vo.textContent = er === "not-allowed" ? "اسمح للمتصفح باستخدام الميكروفون" : "تعذر التعرف على الصوت (" + er + ")"; });
+      if (!ok) { b.disabled = false; vo.textContent = "المتصفح لا يدعم البحث الصوتي. استخدم Chrome على الموبايل."; }
+    };
   }
 
   function draw() {
     const box = $("#al"); if (!box) return;
     const W = Object.entries(S.employees).filter(([id, e]) => e.active !== false || A[id]).map(([id, e]) => ({ id, ...e }));
-    const of = sh => W.filter(e => shiftOf(e) === sh), L = of(tab);
+    const of = sh => W.filter(e => shiftOf(e) === sh);
+    const qt = nk(normDigits(Q.t)), L = Q.ids ? Q.ids.map(id => W.find(x => x.id === id)).filter(Boolean) : qt ? W.filter(e => nk(e.name).includes(qt) || String(e.fp).includes(qt.replace(/\s/g, ""))).sort(byFp) : of(tab);
     $("#tabs").innerHTML = ["s1", "s2"].map(k => `<button class="btn ${tab === k ? "" : "sec"}" data-tab="${k}" style="margin:0;flex:1">${esc(shName(k))} (${of(k).filter(e => A[e.id]).length}/${of(k).length})</button>`).join("");
     const rc = L.map(e => A[e.id]).filter(Boolean), c = k => rc.filter(r => r.st === k).length;
     $("#ds").innerHTML = `<div class="card green"><small>حاضر</small><div class="n">${c("present")}</div></div><div class="card"><small>نصف يوم</small><div class="n">${c("half")}</div></div>
@@ -96,18 +109,21 @@ export function createAtt(ctx, util) {
     const T = Object.entries(S.teams).filter(([, t]) => t.active !== false).sort((a, b) => byName(a[1], b[1]));
     const pb = $("#pb"); if (pb && !pb.contains(document.activeElement)) { pb.innerHTML = T.map(([id, t]) => `<div class="row" style="align-items:center;margin-top:6px"><span style="flex:1">${esc(t.name)}</span><select data-pl="${esc(id)}" style="width:auto"><option value="">حسب المعتاد</option><option value="s1">${esc(shName("s1"))}</option><option value="s2">${esc(shName("s2"))}</option></select></div>`).join("") || `<div class="k">لا توجد فرق</div>`;
       pb.querySelectorAll("[data-pl]").forEach(x => { x.value = PL[x.dataset.pl] || ""; }); }
-    const ot = Array.from({ length: maxOt() + 1 }, (_, i) => i), other = tab === "s1" ? "s2" : "s1";
+    const other = tab === "s1" ? "s2" : "s1";
+    const rowH = e => { const r = A[e.id], on = r && (r.st === "present" || r.st === "half");
+        return `<div class="wr" data-e="${esc(e.id)}"><div><b class="fpn">${esc(e.fp)}</b> <b>${esc(e.name)}</b> <span class="k">${Q.t.trim() || Q.ids ? esc(shName(shiftOf(e))) + " · " : ""}${esc((S.professions[e.professionId] || {}).name || "")}${e.teamId && S.teams[e.teamId] ? " · " + esc(S.teams[e.teamId].name) : ""}</span>${e.active === false ? ` <span class="tag off">غير نشط</span>` : ""}</div>
+        <div class="chips">${Object.keys(ST).map(k => `<button class="chip ${r && r.st === k ? "act " + k : ""}" data-s="${k}">${ST[k]}</button>`).join("")}</div>
+        <div class="row" style="align-items:center;margin-top:6px"><label class="k" style="margin:0">سهر</label>
+        <input data-ot type="number" inputmode="decimal" step="0.25" min="0" max="8" placeholder="0" value="${(r && r.ot) || ""}" ${on ? "" : "disabled"} style="width:80px"><span class="k">ساعة (اكتبها بنفسك)</span>
+        <button class="btn sm sec" data-d style="margin:0">${r && r.pm ? "إذن ✔ " : ""}تفاصيل</button><button class="btn sm sec" data-mv style="margin:0">نقل لـ ${esc(shName(other))}</button></div>
+        ${r && (r.pm || r.note) ? `<div class="k">${r.pm ? esc(PERM_KIND[r.pm.k]) + " " + num(permHours(r.pm)) + " س" + (r.pm.x ? " (استثناء)" : "") : ""} ${esc(r.note || "")}</div>` : ""}</div>`; };
+    const searching = !!(Q.ids || Q.t.trim());
+    if (searching) { box.innerHTML = `<div class="panel"><b>نتائج البحث (${L.length})</b>${L.map(rowH).join("") || `<div class="msg info">لا توجد نتيجة. جرّب نطق الاسم تاني أو اكتب رقم البصمة.</div>`}</div>`; drawUndo(); return; }
     box.innerHTML = SECT.map(([ty, nm]) => {
       const m = L.filter(e => (e.type || "") === ty).sort(byFp); if (!m.length) return "";
       return `<div class="panel"><div class="team-h"><b>${esc(shName(tab))} - ${nm} (${m.length})</b><span class="k">سُجّل ${m.filter(e => A[e.id]).length}</span></div>
       <div class="row" style="margin-top:6px"><button class="btn sm sec" data-sec="${ty}" style="margin:0">تسجيل الكل حاضر</button><button class="btn sm sec" data-clr="${ty}" style="margin:0">مسح تسجيل هذا القسم</button></div>
-      ${m.map(e => { const r = A[e.id], on = r && (r.st === "present" || r.st === "half");
-        return `<div class="wr" data-e="${esc(e.id)}"><div><b class="fpn">${esc(e.fp)}</b> <b>${esc(e.name)}</b> <span class="k">${esc((S.professions[e.professionId] || {}).name || "")}${e.teamId && S.teams[e.teamId] ? " · " + esc(S.teams[e.teamId].name) : ""}</span>${e.active === false ? ` <span class="tag off">غير نشط</span>` : ""}</div>
-        <div class="chips">${Object.keys(ST).map(k => `<button class="chip ${r && r.st === k ? "act " + k : ""}" data-s="${k}">${ST[k]}</button>`).join("")}</div>
-        <div class="row" style="align-items:center;margin-top:6px"><label class="k" style="margin:0">سهر</label>
-        <select data-ot ${on ? "" : "disabled"} style="width:auto">${ot.map(i => `<option value="${i}" ${(r && r.ot || 0) === i ? "selected" : ""}>${i}</option>`).join("")}</select>
-        <button class="btn sm sec" data-d style="margin:0">${r && r.pm ? "إذن ✔ " : ""}تفاصيل</button><button class="btn sm sec" data-mv style="margin:0">نقل لـ ${esc(shName(other))}</button></div>
-        ${r && (r.pm || r.note) ? `<div class="k">${r.pm ? esc(PERM_KIND[r.pm.k]) + " " + num(permHours(r.pm)) + " س" + (r.pm.x ? " (استثناء)" : "") : ""} ${esc(r.note || "")}</div>` : ""}</div>`; }).join("")}</div>`;
+      ${m.map(rowH).join("")}</div>`;
     }).join("") || `<div class="msg info">لا يوجد عمال في هذه الوردية. حدّد الوردية المعتادة لكل عامل من شاشة العمال، أو انقل العمال من الوردية الأخرى.</div>`;
     drawUndo();
   }
@@ -123,7 +139,10 @@ export function createAtt(ctx, util) {
         const eid = row.dataset.e, emp = { id: eid, ...S.employees[eid] }, old = A[eid], st = chip.dataset.s;
         if (old && old.st === st) return writeRec(eid, date, null, "إلغاء التسجيل");
         const keep = (st === "present" || st === "half") && old ? { ot: old.ot, pm: old.pm } : {};
-        return writeRec(eid, date, { st, ...snap(eid, emp, shiftOf(emp)), ...keep, note: old && old.note }, ST[st]);
+        const wasSearch = !!(Q.ids || Q.t.trim());
+        await writeRec(eid, date, { st, ...snap(eid, emp, old ? old.sh : wasSearch ? tab : shiftOf(emp)), ...keep, note: old && old.note }, ST[st]);
+        if (wasSearch && !old) { Q = { t: "", ids: null }; $("#aq").value = ""; $("#avo").textContent = "تم تسجيل " + emp.name + " (" + ST[st] + "). اضغط 🎤 للتالي."; draw(); }
+        return;
       }
       if (det && row) return openDetail(row.dataset.e);
       if (mv && row) {
@@ -162,8 +181,9 @@ export function createAtt(ctx, util) {
         up["auditLogs/" + aKey()] = auditEntry("set_team_shift", S.teams[tid].name, { note: `${date}: ${v ? shName(v) : "حسب المعتاد"}` });
         await update(ref(db), up);
       } else if (ot && row) {
-        const eid = row.dataset.e, r = A[eid]; if (!r) return;
-        await writeRec(eid, date, { ...r, ot: Number(ot.value) || null }, "سهر " + ot.value + " س");
+        const eid = row.dataset.e, r = A[eid]; if (!r) return; const v = Number(ot.value) || 0;
+        if (v < 0 || v > 8) return toast("السهر من 0 إلى 8 ساعات", true);
+        await writeRec(eid, date, { ...r, ot: v || null }, v ? "سهر " + v + " س" : "إلغاء السهر");
       }
     } catch (er) { toast(authErr(er), true); }
   }
@@ -174,7 +194,7 @@ export function createAtt(ctx, util) {
     modal(`<h2>${esc(emp.name)}</h2><div class="k">${esc(fmtDay(date))}</div><form id="df">
       <label>الحالة</label><select id="dst">${Object.entries(ST).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select>
       <label>الوردية</label><select id="dsh"><option value="s1">${esc(shName("s1"))}</option><option value="s2">${esc(shName("s2"))}</option></select>
-      <label>ساعات السهر (0 - ${maxOt()})</label><input id="dot" type="number" min="0" max="${maxOt()}" step="0.5" value="${(r && r.ot) || 0}">
+      <label>ساعات السهر (اكتبها بنفسك، مثل 1.5 أو 2.5)</label><input id="dot" type="number" min="0" max="8" step="0.25" inputmode="decimal" value="${(r && r.ot) || 0}">
       <label>إذن</label><select id="dpk"><option value="">بدون إذن</option><option value="short">إذن ساعتين</option><option value="exit">إذن خروج وعودة</option></select>
       <div id="dps" style="display:none"><div class="row"><div><label>عدد الساعات</label><input id="dph" type="number" min="0.5" max="4" step="0.5" value="${(pm && pm.h) || 2}"></div></div></div>
       <div id="dpe" style="display:none"><div class="row"><div><label>وقت الخروج</label><input id="dpo" type="time" value="${(pm && pm.o) || ""}"></div><div><label>وقت الرجوع</label><input id="dpb" type="time" value="${(pm && pm.b) || ""}"></div></div></div>
@@ -190,7 +210,7 @@ export function createAtt(ctx, util) {
     $("#df").onsubmit = async ev => {
       ev.preventDefault();
       const st = $("#dst").value, worked = st === "present" || st === "half";
-      let ot = Number($("#dot").value) || 0; if (ot < 0 || ot > maxOt()) return err("السهر من 0 إلى " + maxOt() + " ساعات");
+      let ot = Number($("#dot").value) || 0; if (ot < 0 || ot > 8) return err("السهر من 0 إلى 8 ساعات");
       let pmN = null; const k = $("#dpk").value;
       if (k && !worked) return err("الإذن يُسجَّل للحاضر أو نصف اليوم فقط");
       if (!worked) ot = 0;

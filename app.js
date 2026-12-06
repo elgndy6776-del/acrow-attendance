@@ -71,7 +71,7 @@ const ACTIONS = {
   approve_registration: "اعتماد طلب تسجيل", reject_registration: "رفض طلب تسجيل",
   update_settings: "تعديل الإعدادات", init_settings: "إنشاء الإعدادات الأولية", init_admin: "تهيئة حساب المدير",
   add_employee: "إضافة عامل", update_employee: "تعديل عامل", delete_employee: "حذف عامل", import_employees: "استيراد عمال من Excel",
-  set_attendance: "تسجيل حضور", move_shift: "نقل عامل لوردية", undo_attendance: "تراجع عن عملية حضور", bulk_clear_attendance: "مسح جماعي للحضور", clear_attendance: "حذف سجل حضور", bulk_attendance: "تسجيل جماعي للحضور", set_team_shift: "تحديد وردية فريق", reject_att_request: "رفض طلب حضور", add_leader: "إنشاء حساب قائد", update_leader: "تعديل صلاحيات قائد",
+  set_attendance: "تسجيل حضور", move_shift: "نقل عامل لوردية", undo_attendance: "تراجع عن عملية حضور", bulk_clear_attendance: "مسح جماعي للحضور", clear_attendance: "حذف سجل حضور", bulk_attendance: "تسجيل جماعي للحضور", set_team_shift: "تحديد وردية فريق", reject_att_request: "رفض طلب حضور", add_leader: "إنشاء حساب قائد", delete_leader: "حذف حساب قائد", update_leader: "تعديل صلاحيات قائد",
   add_team: "إضافة فريق", update_team: "تعديل فريق", delete_team: "حذف فريق", seed_teams: "إنشاء فرق القادة", team_members: "تعديل أعضاء فريق",
   add_profession: "إضافة مهنة", rename_profession: "تعديل اسم مهنة", toggle_profession: "تغيير حالة مهنة", delete_profession: "حذف مهنة"
 };
@@ -80,7 +80,7 @@ function auditEntry(action, target, extra = {}) {
 }
 
 /* ---------- الحالة ---------- */
-const S = { role: null, name: "", view: "dashboard", requests: {}, employees: {}, professions: {}, teams: {}, settings: null, attReq: {}, unsub: [] };
+const S = { role: null, name: "", view: "dashboard", requests: {}, employees: {}, professions: {}, teams: {}, users: {}, settings: null, attReq: {}, unsub: [] };
 async function createAuthUser(email, pw) {
   const a2 = initializeApp(firebaseConfig, "sec" + Date.now()), au = getAuth(a2);
   try { return (await createUserWithEmailAndPassword(au, email, pw)).user.uid; } finally { try { await signOut(au); } catch (_) {} }
@@ -185,7 +185,7 @@ function renderMessage(title, text, logout) {
   if (logout) $("#lo").onclick = () => signOut(auth);
 }
 /* ---------- لوحة المدير ---------- */
-const NAV = [["dashboard", "لوحة التحكم"], ["att", "تسجيل الحضور"], ["areq", "طلبات الحضور"], ["reports", "التقارير"], ["print", "أوراق الطباعة"], ["workers", "العمال"], ["teams", "الفرق"], ["professions", "المهن"], ["requests", "طلبات التسجيل"], ["settings", "الإعدادات"], ["audit", "سجل العمليات"]];
+const NAV = [["dashboard", "لوحة التحكم"], ["att", "تسجيل الحضور"], ["areq", "طلبات الحضور"], ["reports", "التقارير"], ["print", "أوراق الطباعة"], ["workers", "العمال"], ["leaders", "القادة"], ["teams", "الفرق"], ["professions", "المهن"], ["requests", "طلبات التسجيل"], ["settings", "الإعدادات"], ["audit", "سجل العمليات"]];
 async function startAdmin() {
   document.body.classList.add("admin");
   await ensureSettings();
@@ -202,6 +202,7 @@ async function startAdmin() {
   S.unsub.push(onValue(ref(db, "registrationRequests"), s => { S.requests = s.val() || {}; paint(true); }, er => toast(authErr(er), true)));
   S.unsub.push(onValue(ref(db, "employees"), s => { S.employees = s.val() || {}; paint(true); }, er => toast(authErr(er), true)));
   S.unsub.push(onValue(ref(db, "professions"), s => { S.professions = s.val() || {}; paint(true); }, er => toast(authErr(er), true)));
+  S.unsub.push(onValue(ref(db, "users"), s => { S.users = s.val() || {}; paint(true); }, er => toast(authErr(er), true)));
   S.unsub.push(onValue(ref(db, "settings"), s => { S.settings = s.val(); }, er => toast(authErr(er), true)));
   S.unsub.push(onValue(ref(db, "attendanceRequests"), s => { S.attReq = s.val() || {}; paint(true); }, er => toast(authErr(er), true)));
   S.unsub.push(onValue(ref(db, "teams"), s => { S.teams = s.val() || {}; paint(true); }, er => toast(authErr(er), true)));
@@ -218,7 +219,7 @@ function paint(live) {
   if (live && S.view === "audit") return;
   if (live && (S.view === "reports" || S.view === "print")) return;
   if (!live) { $("#view").onclick = null; $("#view").onchange = null; delete $("#view").dataset.v; W.leave(); }
-  ({ dashboard: vDash, requests: vReq, settings: vSettings, audit: vAudit, workers: () => W.vWorkers(live), professions: () => W.vProfs(live), att: () => W.vAtt(live), areq: () => W.vAReq(live), reports: () => W.vReports(live), print: () => W.vPrint(live), teams: () => W.vTeams(live) })[S.view]();
+  ({ dashboard: vDash, requests: vReq, settings: vSettings, audit: vAudit, workers: () => W.vWorkers(live), professions: () => W.vProfs(live), att: () => W.vAtt(live), areq: () => W.vAReq(live), reports: () => W.vReports(live), print: () => W.vPrint(live), teams: () => W.vTeams(live), leaders: () => W.vLeaders(live) })[S.view]();
 }
 async function vDash() {
   const emps = Object.values(S.employees), today = cairoDate();

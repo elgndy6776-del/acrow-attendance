@@ -1,5 +1,5 @@
 import { ref, get } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
-import { ST, ST_SHORT, SHIFT_NAME, TYPE, cairoDate, monthDays, prevMonth, fmtDay, num, daySummary, monthCalc } from "./core.js";
+import { ST, ST_SHORT, SHIFT_NAME, TYPE, cairoDate, monthDays, prevMonth, fmtDay, num, dayCalc, monthCalc } from "./core.js";
 
 export function createReports(ctx) {
   const { db, S, esc, toast, authErr } = ctx;
@@ -32,30 +32,54 @@ export function createReports(ctx) {
     $("#rd").onchange = e => { R.date = e.target.value; daily(); }; $("#rv").onchange = e => { R.variant = e.target.value; daily(); }; $("#rs").onchange = e => { R.shift = e.target.value; daily(); };
     get(ref(db, "attendance/" + R.date)).then(s => draw(s.val() || {})).catch(er => { $("#rbox").innerHTML = `<div class="msg err">${esc(authErr(er))}</div>`; });
   }
+  const dateLine = d => {
+    const wd = new Date(d + "T12:00:00Z").toLocaleDateString("ar-EG", { timeZone: "UTC", weekday: "long" }), [y, m, dd] = d.split("-");
+    let hj = ""; try { hj = new Date(d + "T12:00:00Z").toLocaleDateString("ar-EG-u-ca-islamic-umalqura", { timeZone: "UTC", day: "numeric", month: "long", year: "numeric" }); } catch (_) {}
+    return `${wd} ${dd}/${m}/${y} م${hj ? " - " + hj : ""}`;
+  };
   function title() { return "حضور مصنع " + ((S.settings && S.settings.factory && S.settings.factory.no) || "5") + " - " + (R.shift ? shName(R.shift) : "كل الورديات") + (R.variant === "daily" ? " (يومية)" : R.variant === "permanent" ? " (معين)" : ""); }
+  // أيام العمل المكافئة (حاضر = 1، نصف يوم = القيمة من الإعدادات) حسب المهنة والنوع
+  function agg(recs, shift) {
+    const P = {}, tot = { permanent: 0, daily: 0 };
+    for (const [eid, r] of Object.entries(recs)) {
+      if ((shift && r.sh !== shift) || (r.st !== "present" && r.st !== "half")) continue;
+      const ty = (r.ty || (S.employees[eid] || {}).type) === "permanent" ? "permanent" : "daily", d = dayCalc(r, rules(), shifts()).days;
+      const pid = r.pr || (S.employees[eid] || {}).professionId || "", x = P[pid || "none"] || (P[pid || "none"] = { name: pid && S.professions[pid] ? S.professions[pid].name : "غير محددة", permanent: 0, daily: 0 });
+      x[ty] += d; tot[ty] += d;
+    }
+    return { rows: Object.values(P).sort((a, b) => (b.permanent + b.daily) - (a.permanent + a.daily)), tot };
+  }
   function draw(recs) {
-    const f = { rules: rules(), shifts: shifts(), shift: R.shift }, types = R.variant === "all" ? ["permanent", "daily"] : [R.variant];
-    const parts = types.map(t => ({ t, ...daySummary(recs, S.employees, S.professions, { ...f, type: t }) }));
-    const grand = daySummary(recs, S.employees, S.professions, { ...f, type: R.variant === "all" ? "" : R.variant });
-    const ln = (name, x, cls = "") => `<tr class="${cls}"><td class="l">${esc(name)}</td><td>${x.n}</td><td>${x.present}</td><td>${x.half}</td><td>${x.absent}</td><td>${x.leave}</td><td>${num(x.days)}</td><td>${num(x.ot)}</td></tr>`;
-    const absent = Object.entries(recs).filter(([, r]) => r.st === "absent" && (!R.shift || r.sh === R.shift) && (R.variant === "all" || r.ty === R.variant)).map(([id]) => (S.employees[id] || {}).name).filter(Boolean);
-    last = { recs, grand, parts, absent, title: title() };
-    $("#rbox").innerHTML = `<div class="rep printable" id="rep"><div class="rh"><img src="logo.png" alt=""><div><h3>${esc(title())}</h3><div class="k">${esc(fmtDay(R.date))}</div></div></div>
-      <table><tr><th>المهنة</th><th>الإجمالي</th><th>حاضر</th><th>نصف يوم</th><th>غائب</th><th>إجازة</th><th>أيام عمل</th><th>سهر (س)</th></tr>
-      ${parts.map(p => (types.length > 1 ? `<tr><td colspan="8" class="sec">${TYPE[p.t]} (${p.tot.n})</td></tr>` : "") + p.rows.map(r => ln(r.name, r)).join("") + ln("إجمالي " + TYPE[p.t], p.tot, "t")).join("")}
-      ${types.length > 1 ? ln("الإجمالي العام", grand.tot, "t") : ""}</table>
-      <div class="k" style="margin-top:8px">عدد الأشخاص الحاضرين: <b>${grand.tot.present + grand.tot.half}</b> · أيام العمل المكافئة: <b>${num(grand.tot.days)}</b> · ساعات السهر: <b>${num(grand.tot.ot)}</b></div>
-      ${absent.length ? `<div style="margin-top:8px"><b>الغياب (${absent.length}):</b> ${absent.map(esc).join("، ")}</div>` : ""}</div>
+    const V = R.variant, types = V === "all" ? ["permanent", "daily"] : [V], tn = { permanent: "معين", daily: "يومية" };
+    const val = (o, only) => types.reduce((a, t) => a + o[t], 0);
+    const secs = R.shift ? [[R.shift, true]] : [[null, false], ["s1", true], ["s2", true]];
+    const dl = dateLine(R.date);
+    const card = (lab, n, cls) => `<div class="rc ${cls}"><small>${lab}</small><b>${num(n, 2)}</b><small>عامل</small></div>`;
+    const html = secs.map(([sh, withTable]) => {
+      const g = agg(recs, sh), ttl = sh ? shName(sh) : "الإجمالي الكلي";
+      const cards = V === "all" ? card("معين", g.tot.permanent, "b1") + card("يومية", g.tot.daily, "b2") : card(tn[V], g.tot[V], V === "daily" ? "b2" : "b1");
+      let tbl = "";
+      if (withTable) {
+        const head = V === "all" ? `<tr><th>المهنة</th><th>معين</th><th>يومية</th><th>الإجمالي</th></tr>` : `<tr><th>المهنة</th><th>العدد</th></tr>`;
+        const body = g.rows.filter(r => val(r) > 0).map((r, i) => `<tr class="${i % 2 ? "o2" : "o1"}"><td>${esc(r.name)}</td>${V === "all" ? `<td>${num(r.permanent)}</td><td>${num(r.daily)}</td><td><b>${num(val(r))}</b></td>` : `<td>${num(val(r))}</td>`}</tr>`).join("");
+        const tr = V === "all" ? `<tr class="tt"><td>الإجمالي</td><td>${num(g.tot.permanent)}</td><td>${num(g.tot.daily)}</td><td>${num(val(g.tot))}</td></tr>` : `<tr class="tt"><td>الإجمالي</td><td>${num(val(g.tot))}</td></tr>`;
+        tbl = `<table class="rt">${head}${body || `<tr><td colspan="4">لا يوجد حضور مسجل</td></tr>`}${tr}</table>`;
+      }
+      return `<div class="rsec"><div class="rbar">${esc(ttl)} - ${esc(dl)}</div><div class="rcards">${cards}</div>${tbl}</div>`;
+    }).join("");
+    const absent = Object.entries(recs).filter(([, r]) => r.st === "absent" && (!R.shift || r.sh === R.shift) && (V === "all" || r.ty === V)).map(([id]) => (S.employees[id] || {}).name).filter(Boolean);
+    last = { recs, absent, title: title(), secs: secs.map(([sh]) => [sh, agg(recs, sh)]), types, tn };
+    $("#rbox").innerHTML = `<div class="rp printable" id="rep"><div class="rhead"><div class="rt1">${esc(title())}</div><div class="rlogo"><img src="logo.png" alt="ACROW"></div><div class="rdate">${esc(dl)}</div></div>${html}</div>
       <div class="panel"><div class="row"><button class="btn sm" id="bimg" style="margin:0">مشاركة صورة (واتساب)</button><button class="btn sm sec" id="bwa" style="margin:0">مشاركة نص</button>
-      <button class="btn sm sec" id="bxl" style="margin:0">Excel</button><button class="btn sm sec" id="bpr" style="margin:0">طباعة / PDF</button></div></div>`;
+      <button class="btn sm sec" id="bxl" style="margin:0">Excel</button><button class="btn sm sec" id="bpr" style="margin:0">طباعة / PDF</button></div>
+      ${absent.length ? `<div class="k" style="margin-top:8px"><b>الغياب (${absent.length}):</b> ${absent.map(esc).join("، ")}</div>` : ""}</div>`;
     $("#bpr").onclick = () => window.print();
     $("#bwa").onclick = () => { window.open("https://wa.me/?text=" + encodeURIComponent(waText()), "_blank"); };
     $("#bimg").onclick = shareImg; $("#bxl").onclick = xlDaily;
   }
   function waText() {
-    const g = last.grand.tot, L = [`*${last.title}*`, fmtDay(R.date), ""];
-    last.parts.forEach(p => { L.push(`*${TYPE[p.t]}*: ${p.tot.present + p.tot.half} حضور / ${p.tot.absent} غياب`); p.rows.forEach(r => L.push(`- ${r.name}: ${r.present + r.half}${r.absent ? " (غياب " + r.absent + ")" : ""}`)); L.push(""); });
-    L.push(`الإجمالي: ${g.present + g.half} حاضر · ${g.absent} غائب · سهر ${num(g.ot)} ساعة`);
+    const tv = (g) => last.types.reduce((a, t) => a + g.tot[t], 0), L = [`*${last.title}*`, dateLine(R.date), ""];
+    last.secs.forEach(([sh, g]) => { L.push(`*${sh ? shName(sh) : "الإجمالي الكلي"}*: ${num(tv(g))} عامل`); if (sh) g.rows.filter(r => last.types.reduce((a, t) => a + r[t], 0) > 0).forEach(r => L.push(`- ${r.name}: ${num(last.types.reduce((a, t) => a + r[t], 0))}`)); L.push(""); });
     if (last.absent.length) L.push("الغياب: " + last.absent.join("، "));
     return L.join("\n");
   }
@@ -117,21 +141,21 @@ export function createReports(ctx) {
     };
   }
   /* ---------- أوراق الطباعة الفاضية (A4) ---------- */
-  const P = { ty: "permanent", sh: "s1", lay: "day", date: "", month: cairoDate().slice(0, 7), extra: 4, all: false };
+  const P = { ty: "permanent", sh: "s1", lay: "month", date: "", month: "", dn: 31, extra: 3 };
   const SHL = { s1: "الوردية الأولى", s2: "الوردية الثانية", none: "بدون وردية محددة" };
   const fpN = e => { const n = Number(e.fp); return isNaN(n) ? Infinity : n; };
   function sheetOf(ty, sh) {
     const L = Object.entries(S.employees).map(([id, e]) => ({ id, ...e })).filter(e => e.active !== false && (e.type || "") === (ty === "none" ? "" : ty) && (e.defaultShift || "none") === sh)
       .sort((a, b) => fpN(a) - fpN(b) || String(a.fp).localeCompare(String(b.fp)));
-    const days = P.lay === "month" ? monthDays(P.month) : [], head = P.lay === "month"
-      ? `<th style="width:7mm">م</th><th class="l">الاسم</th><th>المهنة</th><th>البصمة</th>${days.map(d => `<th class="dc">${+d.slice(8)}</th>`).join("")}<th>المجموع</th>`
+    const days = P.lay === "month" ? Array.from({ length: P.dn }, (_, i) => i + 1) : [], head = P.lay === "month"
+      ? `<th>م</th><th class="l">الاسم</th><th>المهنة</th><th>البصمة</th>${days.map(d => `<th class="dc">${d}</th>`).join("")}`
       : `<th style="width:8mm">م</th><th class="l">الاسم</th><th>المهنة</th><th>البصمة</th><th>حاضر</th><th>غائب</th><th>نصف يوم</th><th>سهر</th><th>إذن</th><th>ملاحظات</th>`;
-    const empty = P.lay === "month" ? days.length + 1 : 6, blank = n => `<td class="bx"></td>`.repeat(n);
+    const empty = P.lay === "month" ? days.length : 6, blank = n => `<td class="bx"></td>`.repeat(n);
     const rows = L.map((e, i) => `<tr><td>${i + 1}</td><td class="l">${esc(e.name)}</td><td>${esc((S.professions[e.professionId] || {}).name || "")}</td><td><b>${esc(e.fp)}</b></td>${blank(empty)}</tr>`).join("")
       + Array.from({ length: P.extra }, (_, i) => `<tr><td>${L.length + i + 1}</td><td class="l"></td><td></td><td></td>${blank(empty)}</tr>`).join("");
     const ttl = `حضور مصنع ${(S.settings && S.settings.factory && S.settings.factory.no) || "5"} - ${ty === "none" ? "نوع غير محدد" : TYPE[ty]} - ${SHL[sh]}`;
-    return { n: L.length, html: `<section class="psheet ${P.lay === "month" ? "land" : "port"}"><table class="pt"><thead><tr><th colspan="${(P.lay === "month" ? 5 : 10) + (P.lay === "month" ? days.length : 0)}" class="ph"><div class="rh" style="margin:0"><img src="logo.png" alt=""><div><h3>${esc(ttl)}</h3>
-      <div class="k">${P.lay === "month" ? "الشهر: " + esc(P.month) : "التاريخ: " + (P.date ? esc(fmtDay(P.date)) : "____ / ____ / ________")} · عدد العمال: ${L.length}</div></div></div></th></tr><tr>${head}</tr></thead><tbody>${rows}</tbody></table>
+    return { n: L.length, html: `<section class="psheet ${P.lay === "month" ? "land" : "port"}"><table class="pt ${P.lay}">${P.lay === "month" ? `<colgroup><col style="width:7mm"><col style="width:50mm"><col style="width:30mm"><col style="width:13mm">${days.map(() => "<col>").join("")}</colgroup>` : ""}<thead><tr><th colspan="${P.lay === "month" ? 4 + days.length : 10}" class="ph"><div class="rh" style="margin:0"><img src="logo.png" alt=""><div><h3>${esc(ttl)}</h3>
+      <div class="k">${P.lay === "month" ? "الشهر: " + (P.month ? esc(P.month) : "____ / ________") : "التاريخ: " + (P.date ? esc(fmtDay(P.date)) : "____ / ____ / ________")} · عدد العمال: ${L.length}</div></div></div></th></tr><tr>${head}</tr></thead><tbody>${rows}</tbody></table>
       <div class="psig">توقيع المسؤول: ______________________ &nbsp;&nbsp;&nbsp; توقيع قائد الفريق: ______________________</div></section>` };
   }
   function vPrint() {
@@ -141,21 +165,22 @@ export function createReports(ctx) {
     $("#view").innerHTML = `<div class="panel"><h2>أوراق حضور فاضية للطباعة (A4)</h2>
       <div class="row"><div><label>النوع</label><select id="pty"><option value="permanent">معين</option><option value="daily">يومية</option></select></div>
       <div><label>الوردية</label><select id="psh"><option value="s1">${SHL.s1}</option><option value="s2">${SHL.s2}</option><option value="none">${SHL.none}</option></select></div></div>
-      <div class="row"><div><label>شكل الورقة</label><select id="play"><option value="day">يومية (خانات حاضر/غائب/سهر/إذن)</option><option value="month">شهرية (31 خانة يوم)</option></select></div>
-      <div id="pdw"><label>التاريخ (اتركه فاضي لتكتبه بيدك)</label><input id="pdt" type="date"></div><div id="pmw" style="display:none"><label>الشهر</label><input id="pmo" type="month"></div>
+      <div class="row"><div><label>شكل الورقة</label><select id="play"><option value="month">شهرية بالعرض (خانة لكل يوم)</option><option value="day">يومية بالطول (حاضر/غائب/سهر/إذن)</option></select></div>
+      <div id="pdnw"><label>عدد خانات الأيام</label><select id="pdn"><option value="31">31 يوم</option><option value="30">30 يوم</option><option value="29">29 يوم</option><option value="28">28 يوم</option></select></div>
+      <div id="pdw"><label>التاريخ (اتركه فاضي لتكتبه بيدك)</label><input id="pdt" type="date"></div><div id="pmw"><label>الشهر (اختياري)</label><input id="pmo" type="month"></div>
       <div><label>صفوف فاضية إضافية</label><input id="pex" type="number" min="0" max="30"></div></div>
       <div class="row"><button class="btn" id="ppr" style="margin:0">طباعة هذه الورقة</button><button class="btn sec" id="pall" style="margin:0">طباعة الأربع أوراق (معين وردية 1 و2، يومية وردية 1 و2)</button></div>
       <div class="k" style="margin-top:6px">العمال مرتبون حسب رقم البصمة، والوردية هي «الوردية المعتادة» المسجلة لكل عامل. في نافذة الطباعة اختر ورق A4.</div></div>
       <div id="pv" class="printable"></div>`;
-    $("#pty").value = P.ty; $("#psh").value = P.sh; $("#play").value = P.lay; $("#pdt").value = P.date; $("#pmo").value = P.month; $("#pex").value = P.extra;
+    $("#pty").value = P.ty; $("#psh").value = P.sh; $("#play").value = P.lay; $("#pdt").value = P.date; $("#pmo").value = P.month; $("#pdn").value = String(P.dn); $("#pex").value = P.extra;
     const show = () => {
-      P.ty = $("#pty").value; P.sh = $("#psh").value; P.lay = $("#play").value; P.date = $("#pdt").value; P.month = $("#pmo").value || P.month; P.extra = Math.max(0, Math.min(30, Number($("#pex").value) || 0));
-      $("#pdw").style.display = P.lay === "day" ? "" : "none"; $("#pmw").style.display = P.lay === "month" ? "" : "none";
+      P.ty = $("#pty").value; P.sh = $("#psh").value; P.lay = $("#play").value; P.date = $("#pdt").value; P.month = $("#pmo").value; P.dn = Number($("#pdn").value) || 31; P.extra = Math.max(0, Math.min(30, Number($("#pex").value) || 0));
+      $("#pdw").style.display = P.lay === "day" ? "" : "none"; $("#pmw").style.display = $("#pdnw").style.display = P.lay === "month" ? "" : "none";
       $("#psh").options[0].text = `${SHL.s1} (${cnt(P.ty, "s1")})`; $("#psh").options[1].text = `${SHL.s2} (${cnt(P.ty, "s2")})`; $("#psh").options[2].text = `${SHL.none} (${cnt(P.ty, "none")})`;
       const sh = sheetOf(P.ty, P.sh); $("#pv").innerHTML = sh.n || P.extra ? sh.html : `<div class="msg info">لا يوجد عمال بهذا النوع والوردية. حدّد الوردية المعتادة للعمال من شاشة العمال.</div>`;
     };
-    ["pty", "psh", "play", "pdt", "pmo", "pex"].forEach(i => { $("#" + i).onchange = show; });
-    const go = () => { let st = document.getElementById("pgstyle"); if (!st) { st = document.createElement("style"); st.id = "pgstyle"; document.head.appendChild(st); } st.textContent = `@page{size:A4 ${P.lay === "month" ? "landscape" : "portrait"};margin:8mm}`; window.print(); };
+    ["pty", "psh", "play", "pdt", "pmo", "pex", "pdn"].forEach(i => { $("#" + i).onchange = show; });
+    const go = () => { let st = document.getElementById("pgstyle"); if (!st) { st = document.createElement("style"); st.id = "pgstyle"; document.head.appendChild(st); } st.textContent = `@page{size:A4 ${P.lay === "month" ? "landscape" : "portrait"};margin:7mm}`; window.print(); };
     $("#ppr").onclick = () => { show(); go(); };
     $("#pall").onclick = () => { show(); $("#pv").innerHTML = [["permanent", "s1"], ["permanent", "s2"], ["daily", "s1"], ["daily", "s2"]].map(([t, h]) => sheetOf(t, h).html).join(""); go(); setTimeout(show, 500); };
     show();
