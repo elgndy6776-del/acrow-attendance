@@ -84,7 +84,7 @@ export function createRoles(ctx) {
     const fpK = e => { const n = Number(e.fp); return isNaN(n) ? Infinity : n; };
     const draw = () => {
       $("#lc").textContent = fmtDay(date); const qq = q.trim().toLowerCase(), qd = qq.replace(/[٠-٩]/g, d => "٠١٢٣٤٥٦٧٨٩".indexOf(d));
-      const srch = !!(qq || vids), L = (vids ? vids.map(id => E.find(x => x.id === id)).filter(Boolean) : qq ? E.filter(e => String(e.name).includes(q.trim()) || String(e.fp).includes(qd)) : E.filter(e => shiftOf(e) === tab)).sort((a, b) => fpK(a) - fpK(b));
+      const srch = !!(qq || vids), L = (vids ? vids.map(id => E.find(x => x.id === id)).filter(Boolean) : qq ? (() => { const a = E.filter(e => String(e.name).includes(q.trim()) || String(e.fp).includes(qd)); return a.length ? a : matchEmp(E, q); })() : E.filter(e => shiftOf(e) === tab)).sort((a, b) => fpK(a) - fpK(b));
       const inTab = E.filter(e => shiftOf(e) === tab), c = k => inTab.filter(e => A[e.id] && A[e.id].st === k).length;
       $("#ltabs").innerHTML = tabs.map(k => `<button class="btn ${tab === k ? "" : "sec"}" data-tab="${k}" style="margin:0;flex:1">${esc(shn(k))} (${E.filter(e => shiftOf(e) === k && A[e.id]).length}/${E.filter(e => shiftOf(e) === k).length})</button>`).join("");
       $("#lsum").innerHTML = `حاضر <b>${c("present")}</b> · نصف يوم <b>${c("half")}</b> · غائب <b>${c("absent")}</b> · إجازة <b>${c("leave")}</b> · لم يُسجَّل <b>${inTab.filter(e => !A[e.id]).length}</b>`;
@@ -106,7 +106,7 @@ export function createRoles(ctx) {
       const ok = listen(alts => {
         for (const t of alts) { const m = matchEmp(E, t); if (m.length) { q = t; vids = m.map(x => x.id); $("#lq").value = t; vo.textContent = "سمعت: " + t; return draw(); } }
         q = alts[0] || ""; vids = []; $("#lq").value = q; vo.textContent = "ما لقيتش عامل بالاسم: " + q; draw();
-      }, got => { b.disabled = false; if (!got) vo.textContent = "ما سمعتش حاجة. اضغط 🎤 وابدأ الكلام فورًا بعد ظهور «اتكلم دلوقتي»."; }, er => { b.disabled = false; vo.textContent = voiceErr(er); }, t => { vo.textContent = t; });
+      }, got => { b.disabled = false; if (!got) vo.textContent = "ما سمعتش صوت خالص. لو متوصّل بسماعة بلوتوث افصلها، أو استخدم ميكروفون الكيبورد: دوس على خانة البحث ثم 🎤 اللي على كيبورد الموبايل وانطق الاسم."; }, er => { b.disabled = false; vo.textContent = voiceErr(er); }, t => { vo.textContent = t; });
       if (!ok) { b.disabled = false; vo.textContent = "المتصفح لا يدعم البحث الصوتي. استخدم Chrome على الموبايل."; }
     };
     reload();

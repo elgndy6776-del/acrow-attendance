@@ -92,7 +92,7 @@ export function createAtt(ctx, util) {
         const W = Object.entries(S.employees).filter(([id, x]) => x.active !== false || A[id]).map(([id, x]) => ({ id, ...x }));
         for (const t of alts) { const m = matchEmp(W, t); if (m.length) { Q = { t, ids: m.map(x => x.id) }; $("#aq").value = t; vo.textContent = "سمعت: " + t; return draw(); } }
         Q = { t: alts[0] || "", ids: [] }; $("#aq").value = alts[0] || ""; vo.textContent = "ما لقيتش عامل بالاسم: " + (alts[0] || ""); draw();
-      }, got => { b.disabled = false; if (!got) vo.textContent = "ما سمعتش حاجة. اضغط 🎤 وابدأ الكلام فورًا بعد ظهور «اتكلم دلوقتي»."; }, er => { b.disabled = false; vo.textContent = voiceErr(er); }, t => { vo.textContent = t; });
+      }, got => { b.disabled = false; if (!got) vo.textContent = "ما سمعتش صوت خالص. لو متوصّل بسماعة بلوتوث افصلها، أو استخدم ميكروفون الكيبورد: دوس على خانة البحث ثم 🎤 اللي على كيبورد الموبايل وانطق الاسم."; }, er => { b.disabled = false; vo.textContent = voiceErr(er); }, t => { vo.textContent = t; });
       if (!ok) { b.disabled = false; vo.textContent = "المتصفح لا يدعم البحث الصوتي. استخدم Chrome على الموبايل."; }
     };
   }
@@ -101,7 +101,8 @@ export function createAtt(ctx, util) {
     const box = $("#al"); if (!box) return;
     const W = Object.entries(S.employees).filter(([id, e]) => e.active !== false || A[id]).map(([id, e]) => ({ id, ...e }));
     const of = sh => W.filter(e => shiftOf(e) === sh);
-    const qt = nk(normDigits(Q.t)), L = Q.ids ? Q.ids.map(id => W.find(x => x.id === id)).filter(Boolean) : qt ? W.filter(e => nk(e.name).includes(qt) || String(e.fp).includes(qt.replace(/\s/g, ""))).sort(byFp) : of(tab);
+    const qt = nk(normDigits(Q.t)), L = Q.ids ? Q.ids.map(id => W.find(x => x.id === id)).filter(Boolean) : qt ? (W.filter(e => nk(e.name).includes(qt) || String(e.fp).includes(qt.replace(/\s/g, ""))).sort(byFp).concat([]) ) : of(tab);
+    const L2 = (qt && !Q.ids && !L.length) ? matchEmp(W, Q.t) : L;
     $("#tabs").innerHTML = ["s1", "s2"].map(k => `<button class="btn ${tab === k ? "" : "sec"}" data-tab="${k}" style="margin:0;flex:1">${esc(shName(k))} (${of(k).filter(e => A[e.id]).length}/${of(k).length})</button>`).join("");
     const rc = L.map(e => A[e.id]).filter(Boolean), c = k => rc.filter(r => r.st === k).length;
     $("#ds").innerHTML = `<div class="card green"><small>حاضر</small><div class="n">${c("present")}</div></div><div class="card"><small>نصف يوم</small><div class="n">${c("half")}</div></div>
@@ -118,7 +119,7 @@ export function createAtt(ctx, util) {
         <button class="btn sm sec" data-d style="margin:0">${r && r.pm ? "إذن ✔ " : ""}تفاصيل</button><button class="btn sm sec" data-mv style="margin:0">نقل لـ ${esc(shName(other))}</button></div>
         ${r && (r.pm || r.note) ? `<div class="k">${r.pm ? esc(PERM_KIND[r.pm.k]) + " " + num(permHours(r.pm)) + " س" + (r.pm.x ? " (استثناء)" : "") : ""} ${esc(r.note || "")}</div>` : ""}</div>`; };
     const searching = !!(Q.ids || Q.t.trim());
-    if (searching) { box.innerHTML = `<div class="panel"><b>نتائج البحث (${L.length})</b>${L.map(rowH).join("") || `<div class="msg info">لا توجد نتيجة. جرّب نطق الاسم تاني أو اكتب رقم البصمة.</div>`}</div>`; drawUndo(); return; }
+    if (searching) { box.innerHTML = `<div class="panel"><b>نتائج البحث (${L2.length})</b>${L2.map(rowH).join("") || `<div class="msg info">لا توجد نتيجة. جرّب نطق الاسم تاني أو اكتب رقم البصمة.</div>`}</div>`; drawUndo(); return; }
     box.innerHTML = SECT.map(([ty, nm]) => {
       const m = L.filter(e => (e.type || "") === ty).sort(byFp); if (!m.length) return "";
       return `<div class="panel"><div class="team-h"><b>${esc(shName(tab))} - ${nm} (${m.length})</b><span class="k">سُجّل ${m.filter(e => A[e.id]).length}</span></div>

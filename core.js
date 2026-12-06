@@ -73,14 +73,16 @@ export const voiceErr = c => ({ "not-allowed": "الميكروفون غير مس
   "no-speech": "ما سمعتش صوت. اضغط 🎤 وابدأ الكلام فورًا", "audio-capture": "مفيش ميكروفون شغال في الجهاز", "network": "البحث الصوتي يحتاج إنترنت", "language-not-supported": "اللغة العربية غير مدعومة في هذا الجهاز", "aborted": "اتقطع التسجيل، جرّب تاني" }[c] || ("تعذر التعرف على الصوت (" + c + ")"));
 export function listen(onAlts, onEnd, onErr, onStatus) {
   const SR = typeof window !== "undefined" && (window.SpeechRecognition || window.webkitSpeechRecognition); if (!SR) return false;
-  const r = new SR(); let got = false; r.lang = "ar-EG"; r.interimResults = true; r.maxAlternatives = 4; r.continuous = false;
+  const r = new SR(); let got = false, heard = false, tm = null; r.lang = "ar-EG"; r.interimResults = true; r.maxAlternatives = 4; r.continuous = false;
   r.onstart = () => onStatus && onStatus("🎙️ اتكلم دلوقتي...");
-  r.onspeechstart = () => onStatus && onStatus("🎙️ سامعك... كمّل");
-  r.onresult = e => { const res = e.results[e.results.length - 1]; if (!res.isFinal) { onStatus && onStatus("سمعت: " + res[0].transcript + " ..."); return; } got = true; onAlts([...res].map(a => a.transcript)); };
+  r.onspeechstart = () => { heard = true; onStatus && onStatus("🎙️ سامعك... كمّل"); };
+  r.onresult = e => { heard = true; const res = e.results[e.results.length - 1]; if (!res.isFinal) { onStatus && onStatus("سمعت: " + res[0].transcript + " ..."); return; } got = true; onAlts([...res].map(a => a.transcript)); };
   r.onnomatch = () => onStatus && onStatus("ما فهمتش الكلام، جرّب تاني");
   r.onerror = e => { got = true; onErr && onErr(e.error); };
-  r.onend = () => onEnd && onEnd(got);
-  try { r.start(); } catch (_) { return false; } return true;
+  r.onend = () => { clearTimeout(tm); onEnd && onEnd(got); };
+  try { r.start(); } catch (_) { return false; }
+  tm = setTimeout(() => { if (!heard) { try { r.abort(); } catch (_) {} } }, 9000);
+  return true;
 }
 const lev = (a, b) => { const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]); for (let j = 1; j <= b.length; j++) d[0][j] = j;
   for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); return d[a.length][b.length]; };
